@@ -1,0 +1,8 @@
+{
+  "name": "Hệ Thống Quản Lý Sản Xuất QTSX",
+  "description": "Hệ thống mô phỏng quản lý danh mục kỹ thuật, khuôn mẫu, chi tiết, cụm, công đoạn và quy trình sản xuất công nghiệp Laser, Chấn đột, Hàn và Lắp ráp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
