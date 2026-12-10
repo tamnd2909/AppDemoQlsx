@@ -9,7 +9,6 @@ import {
   formatDateVi,
   formatTimeOnly,
   fromEpochMinutes,
-  getCompatibleMachinesForMoldTasks,
   getTaskEndEpoch,
   getTasksForMold,
 } from '../../utils/scheduleHelpers';
@@ -45,9 +44,6 @@ export const MergePlanModal: React.FC<MergePlanModalProps> = ({
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
-  // Unified machine when selected tasks span multiple machines
-  const [chosenMachineId, setChosenMachineId] = useState('');
-
   // Preview visibility toggle
   const [showPreview, setShowPreview] = useState(false);
 
@@ -60,7 +56,6 @@ export const MergePlanModal: React.FC<MergePlanModalProps> = ({
       setSelectedIds([]);
       setCurrentPage(1);
       setPageSize(10);
-      setChosenMachineId('');
       setShowPreview(false);
     }
   }, [open, targetDate]);
@@ -155,7 +150,6 @@ export const MergePlanModal: React.FC<MergePlanModalProps> = ({
     setMoldDropdownOpen(false);
     setSearchText('');
     setSelectedIds([]);
-    setChosenMachineId('');
     setShowPreview(false);
     setCurrentPage(1);
   };
@@ -185,36 +179,17 @@ export const MergePlanModal: React.FC<MergePlanModalProps> = ({
     [moldTasks, selectedIds]
   );
 
-  const uniqueMachineIds = useMemo(
-    () => Array.from(new Set(selectedTasks.map((t) => t.machineId).filter(Boolean))),
-    [selectedTasks]
-  );
-
-  const compatibleMachines = useMemo(
-    () => getCompatibleMachinesForMoldTasks(selectedTasks, selectedMold, db.parts, db.machines),
-    [selectedTasks, selectedMold, db.parts, db.machines]
-  );
-
-  // Clear chosenMachineId if selected tasks revert to a single machine or chosen machine is no longer compatible
-  useEffect(() => {
-    if (uniqueMachineIds.length <= 1) {
-      setChosenMachineId('');
-    } else if (chosenMachineId && !compatibleMachines.some((m) => m.id === chosenMachineId)) {
-      setChosenMachineId('');
-    }
-  }, [uniqueMachineIds, chosenMachineId, compatibleMachines]);
-
   const compatibility = useMemo(
     () =>
       checkMoldMergeCompatibility(
         selectedTasks,
         selectedMold,
-        chosenMachineId,
+        '',
         db.scheduleTasks,
         db.parts,
         db.machines
       ),
-    [selectedTasks, selectedMold, chosenMachineId, db.scheduleTasks, db.parts, db.machines]
+    [selectedTasks, selectedMold, db.scheduleTasks, db.parts, db.machines]
   );
 
   useEffect(() => {
@@ -297,7 +272,6 @@ export const MergePlanModal: React.FC<MergePlanModalProps> = ({
                     if (!e.target.value.trim()) {
                       setSelectedMoldId('');
                       setSelectedIds([]);
-                      setChosenMachineId('');
                       setShowPreview(false);
                     }
                   }}
@@ -655,40 +629,6 @@ export const MergePlanModal: React.FC<MergePlanModalProps> = ({
                 </div>
               )}
             </div>
-
-            {/* ==================== CHỌN MÁY CHUNG (NẾU KẾ HOẠCH NẰM TRÊN NHIỀU MÁY) ==================== */}
-            {selectedTasks.length >= 2 && uniqueMachineIds.length > 1 && (
-              <div className="bg-[#FFFBEB] border border-amber-300 rounded-md p-3.5">
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-                  <div className="md:col-span-6 text-[12.5px] text-amber-950">
-                    <div className="font-bold">
-                      Các kế hoạch đang nằm trên {uniqueMachineIds.length} máy khác nhau
-                    </div>
-                    <div className="text-[12px] text-amber-800 mt-0.5">
-                      Cần xác định một máy thực hiện chung tương thích công đoạn và tải trọng khuôn{' '}
-                      <strong>{selectedMold.moldCode}</strong> ({selectedMold.tonnageRequired}T) để gia công liên tục.
-                    </div>
-                  </div>
-                  <div className="md:col-span-6">
-                    <label className="block text-[12px] font-semibold text-slate-700 mb-1">
-                      Máy thực hiện chung sau khi gộp <span className="text-red-600">*</span>
-                    </label>
-                    <select
-                      value={chosenMachineId}
-                      onChange={(e) => setChosenMachineId(e.target.value)}
-                      className="erp-select"
-                    >
-                      <option value="">-- Chọn một máy thực hiện chung --</option>
-                      {compatibleMachines.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.machineCode} – {m.machineName} ({m.tonnage > 0 ? `${m.tonnage}T` : 'Chuẩn'})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              </div>
-            )}
 
             {/* ==================== THÔNG BÁO ĐIỀU KIỆN GỘP ==================== */}
             {selectedIds.length > 0 && !compatibility.compatible && (

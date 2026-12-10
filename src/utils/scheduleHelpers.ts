@@ -304,31 +304,28 @@ export function checkMoldMergeCompatibility(
   }
 
   const uniqueMachineIds = Array.from(new Set(selected.map((t) => t.machineId).filter(Boolean)));
-  const needsMachineSelection = uniqueMachineIds.length > 1;
-  const resolvedMachineId = needsMachineSelection
-    ? chosenMachineId
-    : chosenMachineId || uniqueMachineIds[0] || '';
-
-  if (needsMachineSelection && !resolvedMachineId) {
-    return {
-      compatible: false,
-      needsMachineSelection: true,
-      resolvedMachineId: '',
-      compatibleMachines,
-      reason: 'Các kế hoạch đang nằm trên nhiều máy khác nhau. Vui lòng chọn một máy thực hiện chung phù hợp trước khi gộp.',
-    };
-  }
+  const preferredCurrentMachine = uniqueMachineIds.find((id) =>
+    compatibleMachines.some((cm) => cm.id === id)
+  );
+  const resolvedMachineId =
+    (chosenMachineId && compatibleMachines.some((cm) => cm.id === chosenMachineId)
+      ? chosenMachineId
+      : '') ||
+    preferredCurrentMachine ||
+    compatibleMachines[0]?.id ||
+    '';
 
   const targetMachine = machines.find((m) => m.id === resolvedMachineId);
   if (!targetMachine || !compatibleMachines.some((cm) => cm.id === resolvedMachineId)) {
     return {
       compatible: false,
-      needsMachineSelection,
+      needsMachineSelection: false,
       resolvedMachineId,
       compatibleMachines,
-      reason: `Máy ${targetMachine?.machineCode || 'đã chọn'} không tương thích với toàn bộ kế hoạch hoặc tải trọng khuôn ${mold.moldCode}.`,
+      reason: `Không tìm thấy máy tương thích với toàn bộ kế hoạch và tải trọng khuôn ${mold.moldCode}.`,
     };
   }
+  const needsMachineSelection = false;
 
   // Build candidate merged slot & validate step order / material readiness
   const { mergedTask } = buildMergedTask(selected, resolvedMachineId, allTasks);

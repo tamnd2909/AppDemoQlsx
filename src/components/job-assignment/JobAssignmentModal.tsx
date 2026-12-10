@@ -142,8 +142,7 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
   // Area 2: Added Entries
   const [entries, setEntries] = useState<ModalAssignmentEntry[]>([]);
 
-  // Area 3: Machine & Assignment Date
-  const [selectedMachineId, setSelectedMachineId] = useState('');
+  // Area 3: Assignment Date
   const [targetDate, setTargetDate] = useState(TODAY_STR);
 
   const stageMap = useMemo(() => {
@@ -162,7 +161,6 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
     setPickerPageSize(10);
     setPickedPartIds(new Set());
     setEntries([]);
-    setSelectedMachineId('');
     setTargetDate(TODAY_STR);
   }, [open]);
 
@@ -322,8 +320,7 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
     );
   }, [entries]);
 
-  const canConfirm =
-    entries.length > 0 && Boolean(selectedMachineId) && Boolean(targetDate) && allQuantitiesValid;
+  const canConfirm = entries.length > 0 && Boolean(targetDate) && allQuantitiesValid;
 
   const handleConfirm = () => {
     if (!canConfirm) return;
@@ -331,13 +328,13 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
       assignmentType: e.assignmentType,
       rootNode: e.rootNode,
     }));
-    const res = createJobAssignments(payload, selectedMachineId, targetDate);
+    const res = createJobAssignments(payload, targetDate);
     setSelectedScheduleDate(targetDate);
     onClose();
     showToast(
       'success',
       `Đã tạo ${res.createdAssignments} công việc giao`,
-      `Đã chuyển các chi tiết cần gia công thành bảng phẳng và đồng bộ ${res.createdTasks} kế hoạch sang Lịch phân bổ ngày ${targetDate.split('-').reverse().join('/')}.`
+      `Đã đồng bộ ${res.createdTasks} kế hoạch sang Lịch phân bổ ngày ${targetDate.split('-').reverse().join('/')}.`
     );
   };
 
@@ -347,7 +344,7 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
     <ModalShell
       open={open}
       title="Thêm giao việc"
-      subtitle="Chọn cụm chi tiết hoặc chi tiết riêng lẻ, khai báo số lượng, chọn máy thực hiện và ngày giao việc"
+      subtitle="Chọn cụm chi tiết hoặc chi tiết riêng lẻ, khai báo số lượng và ngày giao việc"
       onClose={onClose}
       size="xl"
       onSave={handleConfirm}
@@ -640,7 +637,7 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
 
         {/* ==================== KHU VỰC 2: DANH SÁCH CHI TIẾT ĐƯỢC CHỌN ĐỂ GIAO VIỆC ==================== */}
         <div className="bg-[#F4F7FB] border border-[#D8E3F0] rounded-md p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-[14px] font-bold text-[#1B3A6B]">
                 Danh sách chi tiết được chọn để giao việc ({flattenedRows.length})
@@ -649,14 +646,31 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
                 Cụm chi tiết chỉ nhập Số lượng chi tiết và Số lượng/bộ tại dòng cha gốc; chi tiết riêng lẻ cho phép nhập trực tiếp; Số lượng/đơn hàng luôn tự động tính.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setPickerExpanded(true)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 text-[12.5px] font-semibold text-[#3265B4] bg-white border border-[#3265B4]/50 rounded hover:bg-[#E6F0FA] transition-colors whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Thêm chi tiết</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="job-assignment-target-date"
+                  className="text-[12.5px] font-semibold text-slate-700 whitespace-nowrap"
+                >
+                  Ngày giao việc <span className="text-red-600">*</span>
+                </label>
+                <input
+                  id="job-assignment-target-date"
+                  type="date"
+                  value={targetDate}
+                  onChange={(e) => setTargetDate(e.target.value)}
+                  className="erp-input !w-[152px]"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setPickerExpanded(true)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-[12.5px] font-semibold text-[#3265B4] bg-white border border-[#3265B4]/50 rounded hover:bg-[#E6F0FA] transition-colors whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Thêm chi tiết</span>
+              </button>
+            </div>
           </div>
 
           <div className="bg-white border border-slate-200 rounded overflow-auto max-h-[300px]">
@@ -856,55 +870,8 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
               </tbody>
             </table>
           </div>
-        </div>
-
-        {/* ==================== KHU VỰC 3: MÁY THỰC HIỆN & NGÀY GIAO VIỆC ==================== */}
-        <div className="bg-[#F4F7FB] border border-[#D8E3F0] rounded-md p-4">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-            <div className="md:col-span-5">
-              <label className="block text-[12.5px] font-semibold text-slate-700 mb-1">
-                Máy thực hiện <span className="text-red-600">*</span>
-              </label>
-              <select
-                value={selectedMachineId}
-                onChange={(e) => setSelectedMachineId(e.target.value)}
-                className="erp-select"
-                aria-label="Chọn máy thực hiện"
-              >
-                <option value="">-- Chọn máy thực hiện --</option>
-                {db.machines.map((m) => {
-                  const stageName = stageMap.get(m.processStageId) || 'Khác';
-                  return (
-                    <option key={m.id} value={m.id}>
-                      {m.machineCode} – {m.machineName} ({stageName}
-                      {m.tonnage > 0 ? ` · ${m.tonnage}T` : ''})
-                    </option>
-                  );
-                })}
-              </select>
-            </div>
-
-            <div className="md:col-span-3">
-              <label className="block text-[12.5px] font-semibold text-slate-700 mb-1">
-                Ngày giao việc <span className="text-red-600">*</span>
-              </label>
-              <input
-                type="date"
-                value={targetDate}
-                onChange={(e) => setTargetDate(e.target.value)}
-                className="erp-input"
-              />
-            </div>
-
-            <div className="md:col-span-4 text-[12px] text-slate-600 leading-relaxed">
-              Sau khi xác nhận, các chi tiết cần gia công sẽ được tạo thành dòng công việc độc lập trên bảng{' '}
-              <strong className="text-[#1B3A6B]">Quản lý giao việc</strong> và đồng bộ sang{' '}
-              <strong className="text-[#1B3A6B]">Lịch phân bổ</strong>.
-            </div>
-          </div>
-
           {!allQuantitiesValid && entries.length > 0 && (
-            <div className="mt-2.5 text-[12px] text-red-700 font-medium">
+            <div className="text-[12px] text-red-700 font-medium">
               Số lượng chi tiết và Số lượng/bộ phải là số nguyên dương (lớn hơn hoặc bằng 1).
             </div>
           )}

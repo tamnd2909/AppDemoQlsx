@@ -73,7 +73,6 @@ interface QtsxContextValue {
 
   createJobAssignments: (
     entries: { assignmentType: 'assembly' | 'single'; rootNode: JobAssignmentNode }[],
-    machineId: string,
     assignedDate: string
   ) => { createdAssignments: number; createdTasks: number; firstTaskStart: string };
 
@@ -433,7 +432,6 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const createJobAssignments = useCallback(
     (
       entries: { assignmentType: 'assembly' | 'single'; rootNode: JobAssignmentNode }[],
-      machineId: string,
       assignedDate: string
     ) => {
       const existingTasks = [...db.scheduleTasks];
@@ -441,8 +439,6 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const newAssignments: JobAssignmentRecord[] = [];
       const assignedPartIds = new Set<string>();
       const startEpochBase = toEpochMinutes(`${assignedDate}T07:30`);
-      const selectedMachine = db.machines.find((m) => m.id === machineId) || db.machines[0];
-      const targetMachineId = selectedMachine?.id || machineId;
 
       let taskSeq = existingTasks.length + 1;
       let assignSeq = db.jobAssignments.length + 1;
@@ -456,6 +452,62 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const list: JobAssignmentNode[] = [node];
         node.children.forEach((ch) => list.push(...flattenNodes(ch)));
         return list;
+      };
+
+      const pickCompatibleMachine = (
+        part: ProductionPart,
+        requiredTonnage: number,
+        durationMin: number,
+        allPlannedTasks: ScheduleTask[]
+      ): { machineId: string; slotEpoch: number } | null => {
+        const stageIds = Array.from(
+          new Set([
+            part.primaryProcessStageId,
+            ...part.processes.map((pr) => pr.processStageId),
+          ])
+        );
+
+        for (const stageId of stageIds) {
+          let candidates = db.machines.filter(
+            (m) =>
+              m.processStageId === stageId &&
+              m.status !== 'Bảo trì' &&
+              (requiredTonnage === 0 || m.tonnage === 0 || m.tonnage >= requiredTonnage)
+          );
+          if (candidates.length === 0) {
+            candidates = db.machines.filter(
+              (m) => m.processStageId === stageId && m.status !== 'Bảo trì'
+            );
+          }
+          if (candidates.length === 0) {
+            candidates = db.machines.filter((m) => m.processStageId === stageId);
+          }
+
+          if (candidates.length > 0) {
+            let best = candidates[0];
+            let bestSlot = findNextFreeSlot(
+              best.id,
+              startEpochBase,
+              durationMin,
+              allPlannedTasks
+            );
+            for (let i = 1; i < candidates.length; i += 1) {
+              const cand = candidates[i];
+              const slot = findNextFreeSlot(
+                cand.id,
+                startEpochBase,
+                durationMin,
+                allPlannedTasks
+              );
+              if (slot < bestSlot) {
+                best = cand;
+                bestSlot = slot;
+              }
+            }
+            return { machineId: best.id, slotEpoch: bestSlot };
+          }
+        }
+        return null;
       };
 
       for (const entry of entries) {
@@ -487,11 +539,7 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (!part) continue;
           assignedPartIds.add(part.id);
 
-          const matchingProc = selectedMachine
-            ? part.processes.find((pr) => pr.processStageId === selectedMachine.processStageId)
-            : undefined;
           const primaryProc =
-            matchingProc ||
             part.processes.find((pr) => pr.processStageId === part.primaryProcessStageId) ||
             part.processes[0];
           const firstStep = primaryProc?.steps[0];
@@ -527,12 +575,22 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           const totalDuration = setupMin + machiningMin + teardownMin;
           const combinedTasks = [...existingTasks, ...newTasks];
-          const slotEpoch = findNextFreeSlot(
-            targetMachineId,
-            startEpochBase,
+          const picked = pickCompatibleMachine(
+            part,
+            mold?.tonnageRequired || 0,
             Math.max(15, totalDuration),
             combinedTasks
           );
+
+          const chosenMachineId = picked?.machineId || db.machines[0]?.id || '';
+          const slotEpoch = picked
+            ? picked.slotEpoch
+            : findNextFreeSlot(
+                chosenMachineId,
+                startEpochBase,
+                Math.max(15, totalDuration),
+                combinedTasks
+              );
 
           const taskId = `sch_${Date.now()}_${taskSeq}`;
           const planCode = `KH-2612-${String(taskSeq).padStart(3, '0')}`;
@@ -544,7 +602,7 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
           newTasks.push({
             id: taskId,
             planCode,
-            machineId: targetMachineId,
+            machineId: chosenMachineId,
             partId: part.id,
             partCode: part.partCode,
             partName: part.partName,
@@ -593,7 +651,7 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
             quantity: node.quantity,
             quantityPerSet: node.quantityPerSet,
             orderQuantity: node.orderQuantity,
-            machineId: targetMachineId,
+            machineId: chosenMachineId,
             assignedDate,
             status,
             linkedTaskIds: [taskId],
