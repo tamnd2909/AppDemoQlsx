@@ -58,6 +58,28 @@ export const ScheduleTask: React.FC<ScheduleTaskProps> = ({
 
   const heightClass = compact ? 'h-[36px] top-[5px]' : 'h-[48px] top-[6px]';
 
+  if (task.status === 'Chờ phân bổ' || (setupSliceMin === 0 && machiningSliceMin === 0 && teardownSliceMin === 0)) {
+    return (
+      <div
+        className={`absolute ${heightClass} flex items-stretch select-none cursor-pointer group z-10 hover:z-30`}
+        style={{ left: `${leftPx}px`, width: `${Math.max(130, totalWidthPx)}px` }}
+        onClick={() => onSelect(task)}
+      >
+        <div className="w-full h-full flex flex-col justify-center px-2 rounded-[4px] border border-dashed border-amber-500 bg-amber-50 text-amber-900">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="font-mono-code text-[11px] font-bold truncate">{task.partCode}</span>
+            <span className="text-[10px] font-semibold text-amber-700 shrink-0">Chờ phân bổ</span>
+          </div>
+          {!compact && (
+            <div className="text-[10px] text-amber-800/85 truncate tabular-nums">
+              SL: {task.quantity.toLocaleString('vi-VN')} • Thiếu khuôn/chu kỳ
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className={`absolute ${heightClass} flex items-stretch select-none cursor-pointer group z-10 hover:z-30`}

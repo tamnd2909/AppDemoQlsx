@@ -87,6 +87,24 @@ export function sliceTaskForDay(task: ScheduleTask, targetDate: string): DaySlic
   const machEnd = setupEnd + task.machiningMinutes;
   const taskEnd = machEnd + task.teardownMinutes;
 
+  // Task chưa đủ dữ liệu khuôn/chu kỳ (tổng thời gian = 0, trạng thái Chờ phân bổ)
+  if (taskEnd === taskStart) {
+    if (taskStart >= dayStartEpoch && taskStart < dayEndEpoch) {
+      const dayStartMin = taskStart - dayStartEpoch;
+      return {
+        task,
+        dayStartMin,
+        dayEndMin: Math.min(1440, dayStartMin + 45),
+        setupSliceMin: 0,
+        machiningSliceMin: 0,
+        teardownSliceMin: 0,
+        continuesFromPrevDay: false,
+        continuesToNextDay: false,
+      };
+    }
+    return null;
+  }
+
   if (taskEnd <= dayStartEpoch || taskStart >= dayEndEpoch) {
     return null;
   }

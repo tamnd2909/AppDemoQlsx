@@ -16,9 +16,10 @@ interface ModalShellProps {
   tabs?: ModalTabItem[];
   activeTab?: string;
   onTabChange?: (tabKey: string) => void;
-  size?: 'large' | 'medium' | 'small';
+  size?: 'xl' | 'large' | 'medium' | 'small';
   readOnly?: boolean;
   onSave?: () => void;
+  saveDisabled?: boolean;
   saveLabel?: string;
   cancelLabel?: string;
   footerExtra?: React.ReactNode;
@@ -36,6 +37,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   size = 'large',
   readOnly = false,
   onSave,
+  saveDisabled = false,
   saveLabel = 'Lưu',
   cancelLabel = 'Hủy',
   footerExtra,
@@ -44,11 +46,13 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   if (!open) return null;
 
   const sizeClass =
-    size === 'large'
-      ? 'w-[90vw] max-w-[1440px] h-[90vh]'
-      : size === 'medium'
-        ? 'w-[760px] max-w-[92vw] max-h-[86vh]'
-        : 'w-[520px] max-w-[92vw] max-h-[85vh]';
+    size === 'xl'
+      ? 'w-[94vw] max-w-[1680px] h-[92vh]'
+      : size === 'large'
+        ? 'w-[90vw] max-w-[1440px] h-[90vh]'
+        : size === 'medium'
+          ? 'w-[760px] max-w-[92vw] max-h-[86vh]'
+          : 'w-[520px] max-w-[92vw] max-h-[85vh]';
 
   return (
     <div
@@ -127,8 +131,9 @@ export const ModalShell: React.FC<ModalShellProps> = ({
             {!readOnly && onSave && (
               <button
                 type="button"
+                disabled={saveDisabled}
                 onClick={onSave}
-                className="px-5 py-1.5 text-[13px] font-semibold text-white bg-[#3265B4] rounded hover:bg-[#275193] transition-colors whitespace-nowrap shrink-0"
+                className="px-5 py-1.5 text-[13px] font-semibold text-white bg-[#3265B4] rounded hover:bg-[#275193] disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
               >
                 {saveLabel}
               </button>

@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Plus, Pencil, Trash2 } from 'lucide-react';
+import { Plus, Pencil, Trash2, ClipboardCheck } from 'lucide-react';
 import { useQtsx } from '../../context/QtsxContext';
 import { ProductionPart, PartProcessGroup } from '../../types/qtsx';
 import { ErpTable, ErpColumn } from '../common/ErpTable';
@@ -7,6 +7,7 @@ import { ModalShell } from '../common/ModalShell';
 import { ThumbImage } from '../common/ImageField';
 import { wouldCreateBomCycle } from '../../utils/bomHelpers';
 import { IMG_ASSETS } from '../../data/seedData';
+import { JobAssignmentModal } from '../job-assignment/JobAssignmentModal';
 
 export const MasterPartPage: React.FC = () => {
   const { db, savePart, deletePart, showToast, requestConfirm } = useQtsx();
@@ -15,6 +16,7 @@ export const MasterPartPage: React.FC = () => {
   const [pageSize, setPageSize] = useState(10);
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [isNew, setIsNew] = useState(true);
   const [tab, setTab] = useState<'info' | 'processes' | 'bom'>('info');
   const [form, setForm] = useState<ProductionPart>({
@@ -198,7 +200,15 @@ export const MasterPartPage: React.FC = () => {
             className="px-3.5 py-1.5 bg-[#3265B4] text-white text-[13px] font-semibold rounded hover:bg-[#275193] inline-flex items-center gap-1.5"
           >
             <Plus className="w-4 h-4" />
-            <span>Thêm chi tiết</span>
+            <span>Thêm mới</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setAssignModalOpen(true)}
+            className="px-3.5 py-1.5 bg-[#3265B4] text-white text-[13px] font-semibold rounded hover:bg-[#275193] inline-flex items-center gap-1.5"
+          >
+            <ClipboardCheck className="w-4 h-4" />
+            <span>Giao việc</span>
           </button>
         </div>
       </div>
@@ -548,6 +558,11 @@ export const MasterPartPage: React.FC = () => {
           </div>
         )}
       </ModalShell>
+
+      <JobAssignmentModal
+        open={assignModalOpen}
+        onClose={() => setAssignModalOpen(false)}
+      />
     </div>
   );
 };

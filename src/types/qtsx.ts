@@ -4,7 +4,6 @@ export type MenuKey =
   | 'chi-tiet'
   | 'cong-doan'
   | 'nhom-gia-cong'
-  | 'giao-viec'
   | 'lich-phan-bo';
 
 export interface ProcessStage {
@@ -114,7 +113,11 @@ export interface MoldOperationGroup {
   cavityOutputs?: Record<string, number>;
 }
 
-export type TaskExecutionStatus = 'Chưa thực hiện' | 'Đang thực hiện' | 'Đã hoàn thành';
+export type TaskExecutionStatus =
+  | 'Chờ phân bổ'
+  | 'Chưa thực hiện'
+  | 'Đang thực hiện'
+  | 'Đã hoàn thành';
 
 export interface MergedSourcePlan {
   id: string;

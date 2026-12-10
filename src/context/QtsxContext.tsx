@@ -119,7 +119,7 @@ function loadInitialDb(): QtsxSimulationDb {
 
 export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [db, setDb] = useState<QtsxSimulationDb>(loadInitialDb);
-  const [activeMenu, setActiveMenu] = useState<MenuKey>('giao-viec');
+  const [activeMenu, setActiveMenu] = useState<MenuKey>('chi-tiet');
   const [selectedScheduleDate, setSelectedScheduleDate] = useState<string>(TODAY_STR);
   const [scheduleHistory, setScheduleHistory] = useState<ScheduleTask[][]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -187,50 +187,71 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
       scopeRows: FlattenedTreeRow[],
       machineId: string,
       targetDate: string,
-      preferredStartTime: string
+      preferredStartTime = '07:30'
     ) => {
       const existingTasks = [...db.scheduleTasks];
       const newTasks: ScheduleTask[] = [];
       const assignedPartIds = new Set<string>();
       const startEpochBase = toEpochMinutes(`${targetDate}T${preferredStartTime || '07:30'}`);
+      const selectedMachine = db.machines.find((m) => m.id === machineId);
       let seqCounter = existingTasks.length + 1;
 
-      // Filter concrete manufacturable parts or parts with processes
-      const rowsToSchedule = scopeRows.filter((r) => !r.hasChildren || r.part.processes.length > 0);
+      // Schedule leaf manufacturable parts + assembly rows whose stage matches the machine
+      const rowsToSchedule = scopeRows.filter((r) => {
+        if (!r.hasChildren) return true;
+        if (!selectedMachine) return r.part.processes.length > 0;
+        return r.part.processes.some((pr) => pr.processStageId === selectedMachine.processStageId);
+      });
 
-      for (const row of rowsToSchedule) {
+      const finalRows = rowsToSchedule.length > 0 ? rowsToSchedule : scopeRows;
+
+      for (const row of finalRows) {
         const part = row.part;
         assignedPartIds.add(part.id);
 
-        // Pick primary process step to schedule
+        // Prefer process group matching selected machine's stage, fallback to primaryProcessStageId
+        const matchingProc = selectedMachine
+          ? part.processes.find((pr) => pr.processStageId === selectedMachine.processStageId)
+          : undefined;
         const primaryProc =
+          matchingProc ||
           part.processes.find((pr) => pr.processStageId === part.primaryProcessStageId) ||
           part.processes[0];
         const firstStep = primaryProc?.steps[0];
-        const stepId = firstStep?.id || `st-${part.id}-auto`;
-        const stepName = firstStep ? `Bước ${firstStep.stepNo}: ${firstStep.stepName}` : 'Bước 1: Gia công chuẩn';
 
-        // Look up MoldOperationGroup linked to this step
-        const opGroup = db.operationGroups.find(
-          (og) => og.isActive && og.processStepIds.includes(stepId)
-        );
+        const opGroup = firstStep
+          ? db.operationGroups.find((og) => og.isActive && og.processStepIds.includes(firstStep.id))
+          : undefined;
         const mold = opGroup ? db.molds.find((m) => m.id === opGroup.moldId) : undefined;
 
-        const setupMin = mold ? mold.setupMinutes : 20;
-        const teardownMin = mold ? mold.teardownMinutes : 15;
-        const cycleSec = opGroup ? opGroup.cycleTimeSec : mold ? mold.cycleTimeSec : 8;
-        const outputPerCycle =
-          opGroup?.cavityOutputs?.[stepId] || (opGroup?.groupType === 2 ? 4 : opGroup?.groupType === 1 ? 2 : 1);
+        const hasCompleteTimingData = Boolean(
+          firstStep && opGroup && mold && opGroup.cycleTimeSec > 0
+        );
 
-        const cyclesNeeded = Math.ceil(row.totalPartQuantity / Math.max(1, outputPerCycle));
-        // Realistic machining minutes (minimum 30 mins so clearly visible on Gantt)
-        const machiningMin = Math.max(30, Math.round((cyclesNeeded * cycleSec) / 60 / 5) * 5);
+        let setupMin = 0;
+        let teardownMin = 0;
+        let machiningMin = 0;
+        let status: ScheduleTask['status'] = 'Chờ phân bổ';
+        let note: string | undefined =
+          'Chưa đủ dữ liệu bước gia công, khuôn và chu kỳ — Chờ phân bổ';
+
+        if (hasCompleteTimingData && opGroup && mold) {
+          setupMin = mold.setupMinutes;
+          teardownMin = mold.teardownMinutes;
+          const outputPerCycle =
+            opGroup.cavityOutputs?.[firstStep!.id] ||
+            (opGroup.groupType === 2 ? 4 : opGroup.groupType === 1 ? 2 : 1);
+          const cyclesNeeded = Math.ceil(row.totalPartQuantity / Math.max(1, outputPerCycle));
+          machiningMin = Math.max(5, Math.round((cyclesNeeded * opGroup.cycleTimeSec) / 60));
+          status = 'Chưa thực hiện';
+          note = undefined;
+        }
 
         const totalDuration = setupMin + machiningMin + teardownMin;
         const slotEpoch = findNextFreeSlot(
           machineId,
           startEpochBase,
-          totalDuration,
+          Math.max(15, totalDuration),
           [...existingTasks, ...newTasks]
         );
 
@@ -245,11 +266,13 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
           partCode: part.partCode,
           partName: part.partName,
           processStageId: primaryProc?.processStageId || part.primaryProcessStageId,
-          processStageName: primaryProc?.processStageName || 'Chấn đột',
-          stepId,
-          stepName,
+          processStageName: primaryProc?.processStageName || 'Chưa xác định',
+          stepId: firstStep?.id || '',
+          stepName: firstStep
+            ? `Bước ${firstStep.stepNo}: ${firstStep.stepName}`
+            : 'Chưa khai báo bước gia công',
           moldId: mold?.id || null,
-          moldCode: mold ? mold.moldCode : 'Không dùng khuôn',
+          moldCode: mold ? mold.moldCode : 'Chưa gắn khuôn',
           operationGroupId: opGroup?.id,
           groupType: opGroup?.groupType ?? 0,
           quantity: row.totalPartQuantity,
@@ -257,7 +280,8 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setupMinutes: setupMin,
           machiningMinutes: machiningMin,
           teardownMinutes: teardownMin,
-          status: 'Chưa thực hiện',
+          status,
+          note,
         });
       }
 
@@ -275,7 +299,7 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
         firstTaskStart: newTasks[0]?.startTime || `${targetDate}T07:30`,
       };
     },
-    [db.scheduleTasks, db.operationGroups, db.molds]
+    [db.scheduleTasks, db.machines, db.operationGroups, db.molds]
   );
 
   const updateScheduleTask = useCallback(
