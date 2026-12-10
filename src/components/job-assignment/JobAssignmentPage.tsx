@@ -47,6 +47,12 @@ export const JobAssignmentPage: React.FC = () => {
     return map;
   }, [db.scheduleTasks]);
 
+  const orderMap = useMemo(() => {
+    const map = new Map<string, string>();
+    (db.productionOrders || []).forEach((po) => map.set(po.id, po.orderName));
+    return map;
+  }, [db.productionOrders]);
+
   const resolvedRows = useMemo<ResolvedJobRow[]>(() => {
     return db.jobAssignments.map((rec) => {
       const linkedTasks = rec.linkedTaskIds
@@ -140,8 +146,8 @@ export const JobAssignmentPage: React.FC = () => {
             type="text"
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
-            placeholder="Tìm theo mã chi tiết, tên chi tiết..."
-            className="erp-input !w-[250px]"
+            placeholder="Tìm lệnh sản xuất, mã chi tiết, tên chi tiết..."
+            className="erp-input !w-[270px]"
           />
 
           <select
@@ -211,13 +217,13 @@ export const JobAssignmentPage: React.FC = () => {
                 <th className="sticky left-0 z-40 bg-[#3265B4] w-[56px] min-w-[56px] px-2.5 py-2.5 border-b border-r border-[#275193] text-center font-semibold">
                   STT
                 </th>
-                <th className="sticky left-[56px] z-40 bg-[#3265B4] w-[132px] min-w-[132px] px-3 py-2.5 border-b border-r border-[#275193] font-semibold whitespace-nowrap">
-                  Mã giao việc
+                <th className="sticky left-[56px] z-40 bg-[#3265B4] w-[138px] min-w-[138px] px-3 py-2.5 border-b border-r border-[#275193] font-semibold whitespace-nowrap">
+                  Lệnh sản xuất
                 </th>
-                <th className="sticky left-[188px] z-40 bg-[#3265B4] w-[140px] min-w-[140px] px-3 py-2.5 border-b border-r border-[#275193] font-semibold whitespace-nowrap">
+                <th className="sticky left-[194px] z-40 bg-[#3265B4] w-[140px] min-w-[140px] px-3 py-2.5 border-b border-r border-[#275193] font-semibold whitespace-nowrap">
                   Mã chi tiết
                 </th>
-                <th className="sticky left-[328px] z-40 bg-[#3265B4] w-[235px] min-w-[235px] px-3 py-2.5 border-b border-r border-[#275193] font-semibold whitespace-nowrap shadow-[2px_0_4px_-2px_rgba(0,0,0,0.22)]">
+                <th className="sticky left-[334px] z-40 bg-[#3265B4] w-[235px] min-w-[235px] px-3 py-2.5 border-b border-r border-[#275193] font-semibold whitespace-nowrap shadow-[2px_0_4px_-2px_rgba(0,0,0,0.22)]">
                   Tên chi tiết
                 </th>
                 <th className="px-3 py-2.5 border-b border-r border-[#275193] font-semibold whitespace-nowrap">
@@ -265,9 +271,13 @@ export const JobAssignmentPage: React.FC = () => {
                     !isMergedOnSchedule &&
                     (liveStatus === 'Chưa thực hiện' || liveStatus === 'Chờ phân bổ');
 
+                  const orderName = record.productionOrderId
+                    ? orderMap.get(record.productionOrderId)
+                    : undefined;
                   const traceabilityHint = [
-                    record.productionOrderCode ? `LSX: ${record.productionOrderCode}` : null,
-                    record.batchCode ? `Lần giao: ${record.batchCode}` : null,
+                    orderName ? `Lệnh SX: ${orderName}` : null,
+                    record.assignmentCode ? `Mã GV: ${record.assignmentCode}` : null,
+                    record.batchCode ? `Đợt: ${record.batchCode}` : null,
                     record.sourceAssemblyCode
                       ? `Cụm gốc: ${record.sourceAssemblyCode}${
                           record.sourceAssemblyName ? ` – ${record.sourceAssemblyName}` : ''
@@ -289,24 +299,24 @@ export const JobAssignmentPage: React.FC = () => {
                         {rowNum}
                       </td>
 
-                      {/* Mã giao việc */}
+                      {/* Lệnh sản xuất */}
                       <td
-                        className={`sticky left-[56px] z-20 ${rowBg} w-[132px] min-w-[132px] px-3 py-2 border-r border-slate-200 font-mono-code text-[12.5px] font-semibold text-[#1B3A6B] whitespace-nowrap`}
+                        className={`sticky left-[56px] z-20 ${rowBg} w-[138px] min-w-[138px] px-3 py-2 border-r border-slate-200 font-mono-code text-[12.5px] font-semibold text-[#1B3A6B] whitespace-nowrap`}
                         title={traceabilityHint || undefined}
                       >
-                        {record.assignmentCode}
+                        {record.productionOrderCode || '—'}
                       </td>
 
                       {/* Mã chi tiết */}
                       <td
-                        className={`sticky left-[188px] z-20 ${rowBg} w-[140px] min-w-[140px] px-3 py-2 border-r border-slate-200 font-mono-code text-[12.5px] font-semibold text-slate-900 whitespace-nowrap`}
+                        className={`sticky left-[194px] z-20 ${rowBg} w-[140px] min-w-[140px] px-3 py-2 border-r border-slate-200 font-mono-code text-[12.5px] font-semibold text-slate-900 whitespace-nowrap`}
                       >
                         {record.partCode}
                       </td>
 
                       {/* Tên chi tiết */}
                       <td
-                        className={`sticky left-[328px] z-20 ${rowBg} w-[235px] min-w-[235px] px-3 py-2 border-r border-slate-200 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)] text-slate-800`}
+                        className={`sticky left-[334px] z-20 ${rowBg} w-[235px] min-w-[235px] px-3 py-2 border-r border-slate-200 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)] text-slate-800`}
                       >
                         <div className="truncate" title={record.partName}>
                           {record.partName}

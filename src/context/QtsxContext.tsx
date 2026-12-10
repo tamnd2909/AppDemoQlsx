@@ -232,12 +232,25 @@ function loadInitialDb(): QtsxSimulationDb {
         if (!Array.isArray(parsed.jobAssignments)) {
           parsed.jobAssignments = createInitialSimulationDb().jobAssignments;
         } else {
+          const seedAssignments = createInitialSimulationDb().jobAssignments;
+          const seedOrderById = new Map(
+            seedAssignments.map((s) => [s.id, { id: s.productionOrderId, code: s.productionOrderCode }])
+          );
+          const fallbackOrder = parsed.productionOrders[0];
           parsed.jobAssignments = migrateJobAssignments(
             parsed.jobAssignments as unknown as (JobAssignmentRecord | LegacyJobAssignmentRecord)[],
             parsed.parts,
             parsed.machines || [],
             parsed.scheduleTasks
-          );
+          ).map((rec) => {
+            if (rec.productionOrderCode) return rec;
+            const seedOrder = seedOrderById.get(rec.id);
+            return {
+              ...rec,
+              productionOrderId: rec.productionOrderId || seedOrder?.id || fallbackOrder?.id,
+              productionOrderCode: seedOrder?.code || fallbackOrder?.orderCode,
+            };
+          });
         }
         return parsed;
       }
