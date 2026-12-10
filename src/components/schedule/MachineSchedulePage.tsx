@@ -1,13 +1,14 @@
 import React, { useState, useMemo } from 'react';
 import { ChevronLeft, ChevronRight, Layers, Sparkles, Undo2 } from 'lucide-react';
 import { useQtsx } from '../../context/QtsxContext';
-import { ScheduleTask } from '../../types/qtsx';
+import { ScheduleTask, OptimizationScopeMode } from '../../types/qtsx';
 import {
   TODAY_STR,
   addDays,
   computeDayMetrics,
   formatDateVi,
   formatMinutesToDurationLabel,
+  getWeekRange,
   runScheduleOptimization,
   sliceTaskForDay,
 } from '../../utils/scheduleHelpers';
@@ -73,14 +74,24 @@ export const MachineSchedulePage: React.FC = () => {
     [db.scheduleTasks, selectedScheduleDate]
   );
 
+  const pendingWeekTaskCount = useMemo(() => {
+    const { dates } = getWeekRange(selectedScheduleDate);
+    return db.scheduleTasks.filter(
+      (t) =>
+        t.status === 'Chưa thực hiện' &&
+        dates.some((d) => sliceTaskForDay(t, d) !== null)
+    ).length;
+  }, [db.scheduleTasks, selectedScheduleDate]);
+
   const metrics = useMemo(
     () => computeDayMetrics(filteredTasks, selectedScheduleDate, filteredMachines),
     [filteredTasks, selectedScheduleDate, filteredMachines]
   );
 
-  const handleConfirmOptimize = () => {
+  const handleConfirmOptimize = (scopeMode: OptimizationScopeMode) => {
     const res = runScheduleOptimization(db.scheduleTasks, db.machines, db.molds, {
       targetDate: selectedScheduleDate,
+      scopeMode,
       machineScope: 'all',
       goal: 'reduce_mold_changes',
       keepInProgressAndDone: true,
@@ -89,17 +100,24 @@ export const MachineSchedulePage: React.FC = () => {
       allowCompatibleMachineSwitch: true,
     });
     setOptimizeConfirmOpen(false);
+
+    const { weekStart, weekEnd } = getWeekRange(selectedScheduleDate);
+    const scopeLabel =
+      scopeMode === 'week'
+        ? `tuần ${formatDateVi(weekStart)} – ${formatDateVi(weekEnd)}`
+        : `ngày ${formatDateVi(selectedScheduleDate)}`;
+
     if (res.adjustedCount === 0 && res.savedMinutes === 0) {
       showToast(
         'info',
         'Lịch gia công đã đạt trạng thái tối ưu',
-        `Không có thay đổi bổ sung nào cho ngày ${formatDateVi(selectedScheduleDate)}.`
+        `Không có thay đổi bổ sung nào cho ${scopeLabel}.`
       );
       return;
     }
     applyOptimizationTasks(
       res.afterTasks,
-      `Đã điều chỉnh ${res.adjustedCount} kế hoạch, tiết kiệm ${res.savedMinutes} phút thay khuôn/chờ máy.`
+      `Đã tối ưu ${scopeLabel}: điều chỉnh ${res.adjustedCount} kế hoạch, tiết kiệm ${res.savedMinutes} phút thay khuôn/chờ máy.`
     );
   };
 
@@ -302,7 +320,8 @@ export const MachineSchedulePage: React.FC = () => {
       <OptimizationModal
         open={optimizeConfirmOpen}
         targetDate={selectedScheduleDate}
-        pendingCount={pendingDayTaskCount}
+        pendingDayCount={pendingDayTaskCount}
+        pendingWeekCount={pendingWeekTaskCount}
         onClose={() => setOptimizeConfirmOpen(false)}
         onConfirm={handleConfirmOptimize}
       />

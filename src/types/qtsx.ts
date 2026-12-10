@@ -186,8 +186,11 @@ export type OptimizationGoal =
   | 'minimize_makespan'
   | 'balance_load';
 
+export type OptimizationScopeMode = 'day' | 'week';
+
 export interface OptimizationConfig {
   targetDate: string; // YYYY-MM-DD
+  scopeMode?: OptimizationScopeMode;
   machineScope: 'all' | string;
   goal: OptimizationGoal;
   keepInProgressAndDone: boolean;

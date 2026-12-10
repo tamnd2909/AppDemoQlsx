@@ -56,6 +56,21 @@ export function addDays(dateStr: string, delta: number): string {
   return `${yy}-${mm}-${dd}`;
 }
 
+export function getWeekRange(dateStr: string): {
+  weekStart: string;
+  weekEnd: string;
+  dates: string[];
+} {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const dayOfWeek = dt.getUTCDay(); // 0 (Sun) .. 6 (Sat)
+  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+  const weekStart = addDays(dateStr, diffToMonday);
+  const dates = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
+  const weekEnd = dates[dates.length - 1];
+  return { weekStart, weekEnd, dates };
+}
+
 export function getTaskTotalMinutes(task: ScheduleTask): number {
   return task.setupMinutes + task.machiningMinutes + task.teardownMinutes;
 }
@@ -483,8 +498,8 @@ export function buildMergedTask(
 
   const mergedTask: ScheduleTask = {
     ...first,
-    id: `merged_${Date.now()}`,
-    planCode: `GP-${first.planCode}`,
+    id: `merged_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    planCode: first.planCode.startsWith('GP-') ? first.planCode : `GP-${first.planCode}`,
     machineId: effectiveMachineId,
     partCode: uniquePartCodes.join(' + '),
     partName:
@@ -558,8 +573,77 @@ export function computeDayMetrics(tasks: ScheduleTask[], targetDate: string, mac
   };
 }
 
+function computePeriodMetrics(
+  tasks: ScheduleTask[],
+  dates: string[],
+  machines: Machine[]
+): ScheduleMetrics {
+  return dates.reduce<ScheduleMetrics>(
+    (acc, d) => {
+      const m = computeDayMetrics(tasks, d, machines);
+      return {
+        totalMachiningMinutes: acc.totalMachiningMinutes + m.totalMachiningMinutes,
+        totalMoldChangeMinutes: acc.totalMoldChangeMinutes + m.totalMoldChangeMinutes,
+        totalIdleMinutes: acc.totalIdleMinutes + m.totalIdleMinutes,
+        setupCount: acc.setupCount + m.setupCount,
+        teardownCount: acc.teardownCount + m.teardownCount,
+      };
+    },
+    {
+      totalMachiningMinutes: 0,
+      totalMoldChangeMinutes: 0,
+      totalIdleMinutes: 0,
+      setupCount: 0,
+      teardownCount: 0,
+    }
+  );
+}
+
+function findNextWorkingSlotInWeek(
+  machineId: string,
+  preferredStartEpoch: number,
+  durationMinutes: number,
+  allTasks: ScheduleTask[],
+  minStartEpoch: number
+): number {
+  const machineTasks = allTasks
+    .filter((t) => t.machineId === machineId)
+    .map((t) => ({ start: toEpochMinutes(t.startTime), end: getTaskEndEpoch(t) }))
+    .sort((a, b) => a.start - b.start);
+
+  const SHIFT_START_MIN = 7 * 60; // 07:00
+  const SHIFT_END_MIN = 22 * 60; // 22:00
+  const MAX_SHIFT_SPAN = SHIFT_END_MIN - SHIFT_START_MIN; // 900 mins
+
+  let candidate = Math.max(preferredStartEpoch, minStartEpoch);
+  let guard = 0;
+
+  while (guard < 400) {
+    guard += 1;
+    const dayStart = Math.floor(candidate / 1440) * 1440;
+    const minuteOfDay = candidate - dayStart;
+
+    if (minuteOfDay < SHIFT_START_MIN) {
+      candidate = dayStart + SHIFT_START_MIN;
+    } else if (durationMinutes <= MAX_SHIFT_SPAN && minuteOfDay + durationMinutes > SHIFT_END_MIN) {
+      candidate = dayStart + 1440 + SHIFT_START_MIN;
+      continue;
+    }
+
+    const blocking = machineTasks.find(
+      (mt) => candidate < mt.end && candidate + durationMinutes > mt.start
+    );
+    if (!blocking) {
+      return candidate;
+    }
+    candidate = blocking.end;
+  }
+
+  return findNextFreeSlot(machineId, Math.max(preferredStartEpoch, minStartEpoch), durationMinutes, allTasks);
+}
+
 /**
- * Optimization engine simulating real-world scheduling optimization on targetDate
+ * Optimization engine simulating real-world scheduling optimization on a day or full week
  */
 export function runScheduleOptimization(
   allTasks: ScheduleTask[],
@@ -567,29 +651,47 @@ export function runScheduleOptimization(
   _molds: Mold[],
   config: OptimizationConfig
 ): OptimizationResult {
-  const { targetDate, machineScope, goal, keepInProgressAndDone, suggestMergeCompatible, allowCompatibleMachineSwitch } =
-    config;
+  const {
+    targetDate,
+    scopeMode = 'day',
+    machineScope,
+    goal,
+    keepInProgressAndDone,
+    suggestMergeCompatible,
+    allowCompatibleMachineSwitch,
+  } = config;
+
+  const isWeekly = scopeMode === 'week';
+  const { weekStart, weekEnd, dates: weekDates } = getWeekRange(targetDate);
+  const periodDates = isWeekly ? weekDates : [targetDate];
+  const periodStartDate = isWeekly ? weekStart : targetDate;
+  const effectiveScheduleStartDate = isWeekly
+    ? weekStart < TODAY_STR && weekEnd >= TODAY_STR
+      ? TODAY_STR
+      : weekStart
+    : targetDate;
 
   const scopedMachines =
     machineScope === 'all' ? machines : machines.filter((m) => m.id === machineScope);
   const scopedMachineIds = new Set(scopedMachines.map((m) => m.id));
 
-  // Filter tasks appearing on targetDate & within scope
-  const dayTasks = allTasks.filter(
-    (t) => scopedMachineIds.has(t.machineId) && sliceTaskForDay(t, targetDate) !== null
-  );
-  const otherTasks = allTasks.filter(
-    (t) => !(scopedMachineIds.has(t.machineId) && sliceTaskForDay(t, targetDate) !== null)
-  );
+  const isInScope = (t: ScheduleTask) =>
+    scopedMachineIds.has(t.machineId) &&
+    periodDates.some((d) => sliceTaskForDay(t, d) !== null);
 
-  const beforeMetrics = computeDayMetrics(dayTasks, targetDate, scopedMachines);
+  // Filter tasks appearing within target day/week & machine scope
+  const scopedTasks = allTasks.filter(isInScope);
+  const otherTasks = allTasks.filter((t) => !isInScope(t));
+
+  const beforeMetrics = computePeriodMetrics(scopedTasks, periodDates, scopedMachines);
 
   // Separate fixed vs movable tasks
   const fixedTasks: ScheduleTask[] = [];
   let movableTasks: ScheduleTask[] = [];
+  const periodStartEpoch = toEpochMinutes(`${periodStartDate}T00:00`);
 
-  for (const t of dayTasks) {
-    const isCrossDayPrev = toEpochMinutes(t.startTime) < toEpochMinutes(`${targetDate}T00:00`);
+  for (const t of scopedTasks) {
+    const isCrossDayPrev = toEpochMinutes(t.startTime) < periodStartEpoch;
     if (
       isCrossDayPrev ||
       (keepInProgressAndDone && (t.status === 'Đang thực hiện' || t.status === 'Đã hoàn thành'))
@@ -602,13 +704,15 @@ export function runScheduleOptimization(
 
   const adjustments: OptimizationAdjustment[] = [];
 
-  // Optional step 1: Merge compatible tasks (same machine + same mold + same part/step)
+  // Optional step 1: Merge compatible tasks (same mold + same part + same step, on compatible machine)
   if (suggestMergeCompatible) {
     const groups = new Map<string, ScheduleTask[]>();
     const ungrouped: ScheduleTask[] = [];
     for (const t of movableTasks) {
-      if (t.moldId) {
-        const key = `${t.machineId}__${t.moldId}__${t.partId}__${t.stepId}`;
+      if (t.moldId && t.status === 'Chưa thực hiện') {
+        const key = isWeekly
+          ? `${t.processStageId}__${t.moldId}__${t.partId}__${t.stepId}`
+          : `${t.machineId}__${t.moldId}__${t.partId}__${t.stepId}`;
         const arr = groups.get(key) || [];
         arr.push(t);
         groups.set(key, arr);
@@ -620,7 +724,10 @@ export function runScheduleOptimization(
     const nextMovable: ScheduleTask[] = [...ungrouped];
     for (const [, grp] of groups) {
       if (grp.length >= 2) {
-        const { mergedTask } = buildMergedTask(grp);
+        const sortedGrp = [...grp].sort(
+          (a, b) => toEpochMinutes(a.startTime) - toEpochMinutes(b.startTime)
+        );
+        const { mergedTask } = buildMergedTask(sortedGrp);
         nextMovable.push(mergedTask);
         const mCode = machines.find((m) => m.id === mergedTask.machineId)?.machineCode || '';
         adjustments.push({
@@ -629,11 +736,11 @@ export function runScheduleOptimization(
           partName: mergedTask.partName,
           oldMachineCode: mCode,
           newMachineCode: mCode,
-          oldStart: formatTimeOnly(grp[0].startTime),
+          oldStart: formatTimeOnly(sortedGrp[0].startTime),
           newStart: formatTimeOnly(mergedTask.startTime),
-          oldEnd: formatTimeOnly(fromEpochMinutes(getTaskEndEpoch(grp[grp.length - 1]))),
+          oldEnd: formatTimeOnly(fromEpochMinutes(getTaskEndEpoch(sortedGrp[sortedGrp.length - 1]))),
           newEnd: formatTimeOnly(fromEpochMinutes(getTaskEndEpoch(mergedTask))),
-          reason: `Gộp ${grp.length} kế hoạch cùng khuôn ${mergedTask.moldCode}`,
+          reason: `Gộp ${sortedGrp.length} kế hoạch cùng khuôn ${mergedTask.moldCode}`,
         });
       } else {
         nextMovable.push(...grp);
@@ -652,14 +759,12 @@ export function runScheduleOptimization(
     if (goal === 'minimize_makespan' || goal === 'balance_load') {
       return getTaskTotalMinutes(b) - getTaskTotalMinutes(a);
     }
-    // reduce_idle_time
     return toEpochMinutes(a.startTime) - toEpochMinutes(b.startTime);
   });
 
   const placedTasks: ScheduleTask[] = [...fixedTasks];
-  const dayWorkStartEpoch = toEpochMinutes(`${targetDate}T07:00`);
+  const scheduleStartEpoch = toEpochMinutes(`${effectiveScheduleStartDate}T07:00`);
 
-  // Track machine load for load balancing
   const getMachineLoad = (machineId: string) =>
     placedTasks
       .filter((t) => t.machineId === machineId)
@@ -688,16 +793,23 @@ export function runScheduleOptimization(
           );
           if (sameMoldMachine) targetMachineId = sameMoldMachine.id;
         } else if (goal === 'minimize_makespan' || goal === 'reduce_idle_time') {
-          // Pick machine yielding earliest finish
           let bestMachineId = targetMachineId;
           let bestStart = Infinity;
           for (const cm of compatibleMachines) {
-            const slot = findNextFreeSlot(
-              cm.id,
-              dayWorkStartEpoch,
-              getTaskTotalMinutes(task),
-              placedTasks
-            );
+            const slot = isWeekly
+              ? findNextWorkingSlotInWeek(
+                  cm.id,
+                  scheduleStartEpoch,
+                  getTaskTotalMinutes(task),
+                  placedTasks,
+                  scheduleStartEpoch
+                )
+              : findNextFreeSlot(
+                  cm.id,
+                  scheduleStartEpoch,
+                  getTaskTotalMinutes(task),
+                  placedTasks
+                );
             if (slot < bestStart) {
               bestStart = slot;
               bestMachineId = cm.id;
@@ -709,18 +821,27 @@ export function runScheduleOptimization(
     }
 
     // Group adjacent tasks with same mold when reducing mold changes
-    let preferredStart = dayWorkStartEpoch;
+    let preferredStart = scheduleStartEpoch;
     if (goal === 'reduce_mold_changes' && task.moldId) {
       const sameMoldOnMachine = placedTasks
         .filter((pt) => pt.machineId === targetMachineId && pt.moldId === task.moldId)
         .sort((a, b) => getTaskEndEpoch(b) - getTaskEndEpoch(a));
       if (sameMoldOnMachine.length > 0) {
-        preferredStart = Math.max(dayWorkStartEpoch, getTaskEndEpoch(sameMoldOnMachine[0]));
+        preferredStart = Math.max(scheduleStartEpoch, getTaskEndEpoch(sameMoldOnMachine[0]));
       }
     }
 
     const totalDur = getTaskTotalMinutes(task);
-    const chosenStartEpoch = findNextFreeSlot(targetMachineId, preferredStart, totalDur, placedTasks);
+    const chosenStartEpoch = isWeekly
+      ? findNextWorkingSlotInWeek(
+          targetMachineId,
+          preferredStart,
+          totalDur,
+          placedTasks,
+          scheduleStartEpoch
+        )
+      : findNextFreeSlot(targetMachineId, preferredStart, totalDur, placedTasks);
+
     const newStartIso = fromEpochMinutes(chosenStartEpoch);
     const newEndIso = fromEpochMinutes(chosenStartEpoch + totalDur);
 
@@ -755,13 +876,13 @@ export function runScheduleOptimization(
     }
   }
 
-  const afterMetrics = computeDayMetrics(placedTasks, targetDate, scopedMachines);
+  const afterMetrics = computePeriodMetrics(placedTasks, periodDates, scopedMachines);
   const beforeTotalBusy = beforeMetrics.totalMoldChangeMinutes + beforeMetrics.totalIdleMinutes;
   const afterTotalBusy = afterMetrics.totalMoldChangeMinutes + afterMetrics.totalIdleMinutes;
 
   return {
     config,
-    beforeTasks: dayTasks,
+    beforeTasks: scopedTasks,
     afterTasks: [...otherTasks, ...placedTasks],
     beforeMetrics,
     afterMetrics,
