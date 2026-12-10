@@ -8,8 +8,6 @@ import { JobAssignmentModal } from './JobAssignmentModal';
 interface ResolvedJobRow {
   record: JobAssignmentRecord;
   liveStatus: TaskExecutionStatus;
-  liveMachineId: string;
-  machineLabel: string;
   isMergedOnSchedule: boolean;
 }
 
@@ -32,7 +30,6 @@ export const JobAssignmentPage: React.FC = () => {
 
   // Toolbar filters
   const [searchText, setSearchText] = useState('');
-  const [machineFilter, setMachineFilter] = useState('all');
   const [stageFilter, setStageFilter] = useState('all');
   const [dateFilter, setDateFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -43,14 +40,6 @@ export const JobAssignmentPage: React.FC = () => {
 
   // Add Assignment Modal
   const [addModalOpen, setAddModalOpen] = useState(false);
-
-  const machineMap = useMemo(() => {
-    const map = new Map<string, string>();
-    db.machines.forEach((m) => {
-      map.set(m.id, `${m.machineCode} – ${m.machineName}`);
-    });
-    return map;
-  }, [db.machines]);
 
   const taskMap = useMemo(() => {
     const map = new Map<string, (typeof db.scheduleTasks)[number]>();
@@ -72,40 +61,36 @@ export const JobAssignmentPage: React.FC = () => {
         else liveStatus = 'Chưa thực hiện';
       }
 
-      const liveMachineId = linkedTasks[0]?.machineId || rec.machineId;
-      const machineLabel = machineMap.get(liveMachineId) || 'Chưa gán máy';
       const isMergedOnSchedule = linkedTasks.some((t) => Boolean(t.isMerged));
 
       return {
         record: rec,
         liveStatus,
-        liveMachineId,
-        machineLabel,
         isMergedOnSchedule,
       };
     });
-  }, [db.jobAssignments, taskMap, machineMap]);
+  }, [db.jobAssignments, taskMap]);
 
   const filteredRows = useMemo(() => {
     const q = searchText.trim().toLowerCase();
-    return resolvedRows.filter(({ record, liveStatus, liveMachineId }) => {
+    return resolvedRows.filter(({ record, liveStatus }) => {
       if (q) {
         const matchCode = record.partCode.toLowerCase().includes(q);
         const matchName = record.partName.toLowerCase().includes(q);
         const matchJobCode = record.assignmentCode.toLowerCase().includes(q);
-        if (!matchCode && !matchName && !matchJobCode) return false;
+        const matchOrderCode = (record.productionOrderCode || '').toLowerCase().includes(q);
+        if (!matchCode && !matchName && !matchJobCode && !matchOrderCode) return false;
       }
-      if (machineFilter !== 'all' && liveMachineId !== machineFilter) return false;
       if (stageFilter !== 'all' && record.processStageId !== stageFilter) return false;
       if (dateFilter && record.assignedDate !== dateFilter) return false;
       if (statusFilter !== 'all' && liveStatus !== statusFilter) return false;
       return true;
     });
-  }, [resolvedRows, searchText, machineFilter, stageFilter, dateFilter, statusFilter]);
+  }, [resolvedRows, searchText, stageFilter, dateFilter, statusFilter]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchText, machineFilter, stageFilter, dateFilter, statusFilter, pageSize]);
+  }, [searchText, stageFilter, dateFilter, statusFilter, pageSize]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -156,22 +141,8 @@ export const JobAssignmentPage: React.FC = () => {
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
             placeholder="Tìm theo mã chi tiết, tên chi tiết..."
-            className="erp-input !w-[240px]"
+            className="erp-input !w-[250px]"
           />
-
-          <select
-            value={machineFilter}
-            onChange={(e) => setMachineFilter(e.target.value)}
-            className="erp-select !w-[205px]"
-            aria-label="Lọc máy thực hiện"
-          >
-            <option value="all">Tất cả máy thực hiện</option>
-            {db.machines.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.machineCode} – {m.machineName}
-              </option>
-            ))}
-          </select>
 
           <select
             value={stageFilter}
@@ -267,9 +238,6 @@ export const JobAssignmentPage: React.FC = () => {
                 <th className="px-2.5 py-2.5 border-b border-r border-[#275193] font-semibold text-right whitespace-nowrap">
                   Số lượng/đơn hàng
                 </th>
-                <th className="px-3 py-2.5 border-b border-r border-[#275193] font-semibold whitespace-nowrap">
-                  Máy thực hiện
-                </th>
                 <th className="px-3 py-2.5 border-b border-r border-[#275193] font-semibold text-center whitespace-nowrap">
                   Ngày giao việc
                 </th>
@@ -285,12 +253,12 @@ export const JobAssignmentPage: React.FC = () => {
             <tbody>
               {paginatedRows.length === 0 ? (
                 <tr>
-                  <td colSpan={14} className="px-6 py-12 text-center text-slate-500">
+                  <td colSpan={13} className="px-6 py-12 text-center text-slate-500">
                     Chưa có công việc nào được giao hoặc không khớp điều kiện lọc.
                   </td>
                 </tr>
               ) : (
-                paginatedRows.map(({ record, liveStatus, machineLabel, isMergedOnSchedule }, idx) => {
+                paginatedRows.map(({ record, liveStatus, isMergedOnSchedule }, idx) => {
                   const rowNum = (safePage - 1) * pageSize + idx + 1;
                   const rowBg = idx % 2 === 1 ? 'bg-[#F9FBFD]' : 'bg-white';
                   const canDelete =
@@ -298,6 +266,7 @@ export const JobAssignmentPage: React.FC = () => {
                     (liveStatus === 'Chưa thực hiện' || liveStatus === 'Chờ phân bổ');
 
                   const traceabilityHint = [
+                    record.productionOrderCode ? `LSX: ${record.productionOrderCode}` : null,
                     record.batchCode ? `Lần giao: ${record.batchCode}` : null,
                     record.sourceAssemblyCode
                       ? `Cụm gốc: ${record.sourceAssemblyCode}${
@@ -372,11 +341,6 @@ export const JobAssignmentPage: React.FC = () => {
                       {/* Số lượng/đơn hàng */}
                       <td className="px-2.5 py-2 border-r border-slate-200 text-right tabular-nums font-bold text-[#3265B4]">
                         {record.orderQuantity.toLocaleString('vi-VN')}
-                      </td>
-
-                      {/* Máy thực hiện */}
-                      <td className="px-3 py-2 border-r border-slate-200 whitespace-nowrap text-slate-800">
-                        {machineLabel}
                       </td>
 
                       {/* Ngày giao việc */}

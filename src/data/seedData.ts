@@ -5,6 +5,7 @@ import {
   ScheduleTask,
   Machine,
   Mold,
+  ProductionOrder,
   JobAssignmentRecord,
 } from '../types/qtsx';
 import { TODAY_STR } from '../utils/scheduleHelpers';
@@ -34,6 +35,44 @@ export function createInitialSimulationDb(): QtsxSimulationDb {
     { id: 'mat-sus304', materialCode: 'SUS304', materialName: 'Inox SUS304' },
     { id: 'mat-q345', materialCode: 'Q345B', materialName: 'Thép hợp kim Q345B' },
     { id: 'mat-a5052', materialCode: 'A5052', materialName: 'Nhôm hợp kim A5052' },
+  ];
+
+  const productionOrders: ProductionOrder[] = [
+    {
+      id: 'po-1',
+      orderCode: 'LSX-2612-001',
+      orderName: 'Đơn hàng Khung băng tải rulo Lot A',
+      customerName: 'Công ty Cơ khí Hải Phát',
+      dueDate: '2026-12-15',
+    },
+    {
+      id: 'po-2',
+      orderCode: 'LSX-2612-002',
+      orderName: 'Đơn hàng Vỏ tủ điện IP54 - VSIP',
+      customerName: 'Tập đoàn Điện lực Miền Bắc',
+      dueDate: '2026-12-18',
+    },
+    {
+      id: 'po-3',
+      orderCode: 'LSX-2612-003',
+      orderName: 'Đơn hàng Giá lắp thiết bị & máng cáp',
+      customerName: 'Công ty Tự động hóa Sao Việt',
+      dueDate: '2026-12-20',
+    },
+    {
+      id: 'po-4',
+      orderCode: 'LSX-2612-004',
+      orderName: 'Đơn hàng Hệ thống giá kệ AGV',
+      customerName: 'Nhà máy Logistics Bắc Ninh',
+      dueDate: '2026-12-22',
+    },
+    {
+      id: 'po-5',
+      orderCode: 'LSX-2612-005',
+      orderName: 'Đơn hàng Bổ sung phụ kiện bản lề & khóa',
+      customerName: 'Nội bộ kho bán thành phẩm',
+      dueDate: '2026-12-12',
+    },
   ];
 
   const machines: Machine[] = [
@@ -1884,6 +1923,8 @@ export function createInitialSimulationDb(): QtsxSimulationDb {
     assignmentCode: string;
     batchId: string;
     batchCode: string;
+    productionOrderId?: string;
+    productionOrderCode?: string;
     assignmentType: 'assembly' | 'single';
     sourceAssemblyPartId?: string;
     sourceAssemblyCode?: string;
@@ -1904,6 +1945,8 @@ export function createInitialSimulationDb(): QtsxSimulationDb {
       assignmentCode: opts.assignmentCode,
       batchId: opts.batchId,
       batchCode: opts.batchCode,
+      productionOrderId: opts.productionOrderId,
+      productionOrderCode: opts.productionOrderCode,
       assignmentType: opts.assignmentType,
       sourceAssemblyPartId: opts.sourceAssemblyPartId,
       sourceAssemblyCode: opts.sourceAssemblyCode,
@@ -1932,6 +1975,8 @@ export function createInitialSimulationDb(): QtsxSimulationDb {
       assignmentCode: 'GV-2612-001',
       batchId: 'batch-1',
       batchCode: 'DOT-2612-001',
+      productionOrderId: 'po-1',
+      productionOrderCode: 'LSX-2612-001',
       assignmentType: 'assembly',
       sourceAssemblyPartId: 'p-ct100',
       sourceAssemblyCode: 'CT100',
@@ -1949,6 +1994,8 @@ export function createInitialSimulationDb(): QtsxSimulationDb {
       assignmentCode: 'GV-2612-002',
       batchId: 'batch-1',
       batchCode: 'DOT-2612-001',
+      productionOrderId: 'po-1',
+      productionOrderCode: 'LSX-2612-001',
       assignmentType: 'assembly',
       sourceAssemblyPartId: 'p-ct100',
       sourceAssemblyCode: 'CT100',
@@ -1966,6 +2013,8 @@ export function createInitialSimulationDb(): QtsxSimulationDb {
       assignmentCode: 'GV-2612-003',
       batchId: 'batch-1',
       batchCode: 'DOT-2612-001',
+      productionOrderId: 'po-1',
+      productionOrderCode: 'LSX-2612-001',
       assignmentType: 'assembly',
       sourceAssemblyPartId: 'p-ct100',
       sourceAssemblyCode: 'CT100',
@@ -1983,6 +2032,8 @@ export function createInitialSimulationDb(): QtsxSimulationDb {
       assignmentCode: 'GV-2612-004',
       batchId: 'batch-1',
       batchCode: 'DOT-2612-001',
+      productionOrderId: 'po-1',
+      productionOrderCode: 'LSX-2612-001',
       assignmentType: 'assembly',
       sourceAssemblyPartId: 'p-ct100',
       sourceAssemblyCode: 'CT100',
@@ -2144,6 +2195,7 @@ export function createInitialSimulationDb(): QtsxSimulationDb {
   return {
     processStages,
     materials,
+    productionOrders,
     machines,
     molds,
     parts,

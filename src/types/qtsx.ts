@@ -21,6 +21,14 @@ export interface MaterialItem {
   materialName: string;
 }
 
+export interface ProductionOrder {
+  id: string;
+  orderCode: string;
+  orderName: string;
+  customerName: string;
+  dueDate: string;
+}
+
 export interface Machine {
   id: string;
   machineCode: string;
@@ -247,6 +255,8 @@ export interface JobAssignmentRecord {
   assignmentCode: string;
   batchId?: string;
   batchCode?: string;
+  productionOrderId?: string;
+  productionOrderCode?: string;
   assignmentType: 'assembly' | 'single';
   sourceAssemblyPartId?: string;
   sourceAssemblyCode?: string;
@@ -271,6 +281,7 @@ export interface JobAssignmentRecord {
 export interface QtsxSimulationDb {
   processStages: ProcessStage[];
   materials: MaterialItem[];
+  productionOrders: ProductionOrder[];
   machines: Machine[];
   molds: Mold[];
   parts: ProductionPart[];

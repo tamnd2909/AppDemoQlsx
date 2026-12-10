@@ -73,7 +73,8 @@ interface QtsxContextValue {
 
   createJobAssignments: (
     entries: { assignmentType: 'assembly' | 'single'; rootNode: JobAssignmentNode }[],
-    assignedDate: string
+    assignedDate: string,
+    productionOrderId?: string
   ) => { createdAssignments: number; createdTasks: number; firstTaskStart: string };
 
   deleteJobAssignment: (assignmentId: string) => { ok: boolean; error?: string };
@@ -225,6 +226,9 @@ function loadInitialDb(): QtsxSimulationDb {
         Array.isArray(parsed.scheduleTasks) &&
         Array.isArray(parsed.operationGroups)
       ) {
+        if (!Array.isArray(parsed.productionOrders)) {
+          parsed.productionOrders = createInitialSimulationDb().productionOrders;
+        }
         if (!Array.isArray(parsed.jobAssignments)) {
           parsed.jobAssignments = createInitialSimulationDb().jobAssignments;
         } else {
@@ -432,13 +436,17 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const createJobAssignments = useCallback(
     (
       entries: { assignmentType: 'assembly' | 'single'; rootNode: JobAssignmentNode }[],
-      assignedDate: string
+      assignedDate: string,
+      productionOrderId?: string
     ) => {
       const existingTasks = [...db.scheduleTasks];
       const newTasks: ScheduleTask[] = [];
       const newAssignments: JobAssignmentRecord[] = [];
       const assignedPartIds = new Set<string>();
       const startEpochBase = toEpochMinutes(`${assignedDate}T07:30`);
+      const selectedOrder = (db.productionOrders || []).find(
+        (po) => po.id === productionOrderId
+      );
 
       let taskSeq = existingTasks.length + 1;
       let assignSeq = db.jobAssignments.length + 1;
@@ -633,6 +641,8 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
             assignmentCode,
             batchId,
             batchCode,
+            productionOrderId: selectedOrder?.id,
+            productionOrderCode: selectedOrder?.orderCode,
             assignmentType: entry.assignmentType,
             sourceAssemblyPartId:
               entry.assignmentType === 'assembly' ? entry.rootNode.partId : undefined,
@@ -675,7 +685,15 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
         firstTaskStart: newTasks[0]?.startTime || `${assignedDate}T07:30`,
       };
     },
-    [db.scheduleTasks, db.jobAssignments, db.machines, db.parts, db.operationGroups, db.molds]
+    [
+      db.scheduleTasks,
+      db.jobAssignments,
+      db.machines,
+      db.parts,
+      db.operationGroups,
+      db.molds,
+      db.productionOrders,
+    ]
   );
 
   const deleteJobAssignment = useCallback(

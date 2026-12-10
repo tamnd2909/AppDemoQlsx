@@ -142,7 +142,8 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
   // Area 2: Added Entries
   const [entries, setEntries] = useState<ModalAssignmentEntry[]>([]);
 
-  // Area 3: Assignment Date
+  // Area 2/3: Production Order & Assignment Date
+  const [selectedOrderId, setSelectedOrderId] = useState('');
   const [targetDate, setTargetDate] = useState(TODAY_STR);
 
   const stageMap = useMemo(() => {
@@ -161,6 +162,7 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
     setPickerPageSize(10);
     setPickedPartIds(new Set());
     setEntries([]);
+    setSelectedOrderId('');
     setTargetDate(TODAY_STR);
   }, [open]);
 
@@ -328,7 +330,7 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
       assignmentType: e.assignmentType,
       rootNode: e.rootNode,
     }));
-    const res = createJobAssignments(payload, targetDate);
+    const res = createJobAssignments(payload, targetDate, selectedOrderId || undefined);
     setSelectedScheduleDate(targetDate);
     onClose();
     showToast(
@@ -647,7 +649,28 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <label
+                  htmlFor="job-assignment-production-order"
+                  className="text-[12.5px] font-semibold text-slate-700 whitespace-nowrap"
+                >
+                  Lệnh sản xuất
+                </label>
+                <select
+                  id="job-assignment-production-order"
+                  value={selectedOrderId}
+                  onChange={(e) => setSelectedOrderId(e.target.value)}
+                  className="erp-select !w-[235px]"
+                >
+                  <option value="">-- Chọn lệnh sản xuất --</option>
+                  {(db.productionOrders || []).map((po) => (
+                    <option key={po.id} value={po.id}>
+                      {po.orderCode} – {po.orderName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-center gap-1.5">
                 <label
                   htmlFor="job-assignment-target-date"
                   className="text-[12.5px] font-semibold text-slate-700 whitespace-nowrap"
