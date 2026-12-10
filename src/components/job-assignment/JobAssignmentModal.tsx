@@ -322,7 +322,11 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
     );
   }, [entries]);
 
-  const canConfirm = entries.length > 0 && Boolean(targetDate) && allQuantitiesValid;
+  const canConfirm =
+    entries.length > 0 &&
+    Boolean(selectedOrderId) &&
+    Boolean(targetDate) &&
+    allQuantitiesValid;
 
   const handleConfirm = () => {
     if (!canConfirm) return;
@@ -330,7 +334,7 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
       assignmentType: e.assignmentType,
       rootNode: e.rootNode,
     }));
-    const res = createJobAssignments(payload, targetDate, selectedOrderId || undefined);
+    const res = createJobAssignments(payload, targetDate, selectedOrderId);
     setSelectedScheduleDate(targetDate);
     onClose();
     showToast(
@@ -346,7 +350,7 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
     <ModalShell
       open={open}
       title="Thêm giao việc"
-      subtitle="Chọn cụm chi tiết hoặc chi tiết riêng lẻ, khai báo số lượng và ngày giao việc"
+      subtitle="Chọn cụm chi tiết hoặc chi tiết riêng lẻ, khai báo số lượng, lệnh sản xuất và ngày giao việc"
       onClose={onClose}
       size="xl"
       onSave={handleConfirm}
@@ -654,13 +658,18 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
                   htmlFor="job-assignment-production-order"
                   className="text-[12.5px] font-semibold text-slate-700 whitespace-nowrap"
                 >
-                  Lệnh sản xuất
+                  Lệnh sản xuất <span className="text-red-600">*</span>
                 </label>
                 <select
                   id="job-assignment-production-order"
                   value={selectedOrderId}
                   onChange={(e) => setSelectedOrderId(e.target.value)}
-                  className="erp-select !w-[235px]"
+                  required
+                  className={`erp-select !w-[235px] ${
+                    entries.length > 0 && !selectedOrderId
+                      ? '!border-amber-500 focus:!border-[#3265B4]'
+                      : ''
+                  }`}
                 >
                   <option value="">-- Chọn lệnh sản xuất --</option>
                   {(db.productionOrders || []).map((po) => (
@@ -893,6 +902,11 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
               </tbody>
             </table>
           </div>
+          {entries.length > 0 && !selectedOrderId && (
+            <div className="text-[12px] text-amber-800 bg-amber-50 border border-amber-300 rounded px-3 py-1.5 font-medium">
+              Vui lòng chọn <strong className="text-amber-900">Lệnh sản xuất</strong> bắt buộc trước khi xác nhận giao việc.
+            </div>
+          )}
           {!allQuantitiesValid && entries.length > 0 && (
             <div className="text-[12px] text-red-700 font-medium">
               Số lượng chi tiết và Số lượng/bộ phải là số nguyên dương (lớn hơn hoặc bằng 1).
