@@ -1,264 +1,243 @@
 export type MenuKey =
-  | 'dashboard'
+  | 'may'
   | 'khuon'
   | 'chi-tiet'
-  | 'cum'
   | 'cong-doan'
-  | 'san-pham'
-  | 'loai-may'
-  | 'may'
-  | 'loai-khuon'
-  | 'vat-lieu'
-  | 'vat-lieu-long-khuon'
-  | 'luc-dap'
-  | 'loai-phoi'
-  | 'don-vi-tinh'
-  | 'vi-tri-luu-khuon'
-  | 'tra-cuu-chi-tiet'
-  | 'tra-cuu-cum'
-  | 'tra-cuu-san-pham'
-  | 'tra-cuu-quy-trinh';
+  | 'nhom-gia-cong'
+  | 'giao-viec'
+  | 'lich-phan-bo';
 
-export type SharedCatalogType =
-  | 'loaiMay'
-  | 'loaiKhuon'
-  | 'vatLieu'
-  | 'vatLieuLongKhuon'
-  | 'lucDap'
-  | 'loaiPhoi'
-  | 'donViTinh'
-  | 'viTriLuuKhuon';
-
-export interface SharedCatalogItem {
+export interface ProcessStage {
   id: string;
-  ma: string;
-  ten: string;
-  moTa: string;
-  giaTriSo?: number;
-  kyHieu?: string;
-  khuVuc?: string;
-  updatedAt: string;
+  code: string;
+  name: string;
+  description: string;
+  isActive: boolean;
 }
 
-export interface CongDoan {
+export interface MaterialItem {
   id: string;
-  ma: string;
-  ten: string;
-  moTa: string;
-  trangThai: 'active' | 'inactive';
-  updatedAt: string;
+  materialCode: string;
+  materialName: string;
 }
 
-export type TinhTrangMay = 'Sẵn sàng' | 'Đang vận hành' | 'Bảo trì' | 'Ngừng hoạt động';
-
-export interface May {
+export interface Machine {
   id: string;
-  maMay: string;
-  tenMay: string;
-  maTaiSan: string;
-  loaiMayId: string;
-  congDoanId: string;
-  lucDapId: string;
-  hangSanXuat: string;
-  nguonGoc: string;
-  viTri: string;
-  tinhTrang: TinhTrangMay;
-  updatedAt: string;
+  machineCode: string;
+  machineName: string;
+  assetCode: string;
+  machineType: string;
+  processStageId: string;
+  tonnage: number; // Tấn
+  manufacturer: string;
+  location: string;
+  status: 'Sẵn sàng' | 'Đang vận hành' | 'Bảo trì';
 }
 
-export type TinhTrangKhuon = 'Sẵn sàng' | 'Đang sử dụng' | 'Bảo trì' | 'Chờ kiểm tra' | 'Ngừng sử dụng';
-
-export interface Khuon {
+export interface Mold {
   id: string;
-  maKhuon: string;
-  tenKhuon: string;
-  loaiKhuonId: string;
-  loaiMayId: string;
-  hinhAnh: string;
-  thoiGianSetup: number; // phút
-  thoiGianDap: number; // giây
-  soLanDapHienTai: number;
-  soLanDapToiDa: number;
-  tinhTrang: TinhTrangKhuon;
-  viTriLuuKhuonId: string;
-  maFolderHoSo: string;
-  nguonGoc: string;
-  ngayDuaVaoSuDung: string;
-  // Thông số kỹ thuật
-  chieuDai: number;
-  chieuRong: number;
-  chieuCao: number;
-  lucDapId: string;
-  soLongKhuon: number;
-  vatLieuLongKhuonId: string;
-  loaiPhoiId: string;
-  updatedAt: string;
+  moldCode: string;
+  moldName: string;
+  moldType: string;
+  cavityCount: number;
+  tonnageRequired: number;
+  setupMinutes: number;
+  teardownMinutes: number;
+  cycleTimeSec: number;
+  storageLocation: string;
+  status: 'Sẵn sàng' | 'Đang sử dụng' | 'Bảo trì';
+  moldImage: string;
 }
 
-export interface KhuonChiTiet {
+export interface PartProcessStep {
   id: string;
-  khuonId: string;
-  chiTietId: string;
+  stepNo: number; // 1, 2, 3...
+  stepName: string;
 }
 
-export interface ChiTiet {
+export interface PartProcessGroup {
   id: string;
-  maChiTiet: string;
-  tenChiTiet: string;
-  lanSuaDoi: string;
-  lanBanHanh: string;
-  vatLieuId: string;
-  chieuDai: number;
-  chieuRong: number;
-  chieuDay: number;
-  duongKinhNgoai: number;
-  duongKinhTrong: number;
-  quyCachTietDien: string;
-  khoiLuong: number;
-  hinhAnh: string;
-  congDoanId: string;
-  duongDanHoSo: string;
-  updatedAt: string;
+  processStageId: string;
+  processStageName: string;
+  steps: PartProcessStep[];
 }
 
-export interface ChiTietChaCon {
+export interface BomItem {
+  childPartId: string;
+  quantityPerSet: number;
+}
+
+export type AssignmentStatus = 'Chưa giao việc' | 'Đang giao một phần' | 'Đã giao việc';
+
+export interface ProductionPart {
   id: string;
-  chiTietChaId: string;
-  chiTietConId: string;
-  soLuong: number;
+  partCode: string;
+  partName: string;
+  revisionNo: string;
+  issueNo: string;
+  unitWeightKg: number;
+  materialId: string;
+  materialCode: string;
+  materialName: string;
+  partLength: number;
+  partWidth: number;
+  partThickness: number;
+  outerDiameter: number;
+  interDiameter: number;
+  sectionSpec: string;
+  partImage: string;
+  url: string;
+  primaryProcessStageId: string;
+  processes: PartProcessGroup[];
+  bomItems: BomItem[];
+  orderQuantity: number; // Số lượng/đơn hàng
+  assignmentStatus: AssignmentStatus;
 }
 
-export interface BuocGiaCong {
+/**
+ * 0 = Một bước gia công (1 lòng)
+ * 1 = Hai lòng (2 bước gia công đồng thời)
+ * 2 = Nhiều lòng (>=2 bước gia công đồng thời)
+ */
+export type OperationGroupType = 0 | 1 | 2;
+
+export interface MoldOperationGroup {
   id: string;
-  chiTietId: string;
-  thuTu: number;
-  tenBuoc: string;
-  khuonId: string | null;
+  name: string;
+  moldId: string;
+  groupType: OperationGroupType;
+  cycleTimeSec: number;
+  isActive: boolean;
+  note: string;
+  processStepIds: string[];
+  /** Sản lượng đầu ra mỗi chu kỳ theo từng stepId (nếu khác 1) */
+  cavityOutputs?: Record<string, number>;
 }
 
-export interface Cum {
+export type TaskExecutionStatus = 'Chưa thực hiện' | 'Đang thực hiện' | 'Đã hoàn thành';
+
+export interface MergedSourcePlan {
   id: string;
-  maCum: string;
-  tenCum: string;
-  lanSuaDoi: string;
-  lanBanHanh: string;
-  hinhAnh: string;
-  chieuDai: number;
-  chieuRong: number;
-  chieuCao: number;
-  khoiLuong: number;
-  duongDanHoSo: string;
-  moTa: string;
-  updatedAt: string;
+  planCode: string;
+  partId: string;
+  partCode: string;
+  partName: string;
+  stepId: string;
+  stepName: string;
+  quantity: number;
+  machiningMinutes: number;
 }
 
-export interface CumChiTiet {
+export interface CavityDetailItem {
+  partId: string;
+  partCode: string;
+  partName: string;
+  stepId: string;
+  stepName: string;
+  outputPerCycle: number;
+  requiredQty: number;
+  projectedQty: number;
+  excessQty: number;
+}
+
+export interface ScheduleTask {
   id: string;
-  cumId: string;
-  chiTietId: string;
-  soLuong: number;
+  planCode: string;
+  machineId: string;
+  partId: string;
+  partCode: string;
+  partName: string;
+  processStageId: string;
+  processStageName: string;
+  stepId: string;
+  stepName: string;
+  moldId: string | null;
+  moldCode: string;
+  operationGroupId?: string;
+  groupType?: OperationGroupType;
+  quantity: number;
+  /** ISO datetime strings 'YYYY-MM-DDTHH:mm' */
+  startTime: string;
+  setupMinutes: number;
+  machiningMinutes: number;
+  teardownMinutes: number;
+  status: TaskExecutionStatus;
+  isMerged?: boolean;
+  mergedSources?: MergedSourcePlan[];
+  cavityDetails?: CavityDetailItem[];
+  note?: string;
 }
 
-export interface CumChaCon {
-  id: string;
-  cumChaId: string;
-  cumConId: string;
-  soLuong: number;
+export type OptimizationGoal =
+  | 'reduce_mold_changes'
+  | 'reduce_idle_time'
+  | 'minimize_makespan'
+  | 'balance_load';
+
+export interface OptimizationConfig {
+  targetDate: string; // YYYY-MM-DD
+  machineScope: 'all' | string;
+  goal: OptimizationGoal;
+  keepInProgressAndDone: boolean;
+  respectStepOrder: boolean;
+  suggestMergeCompatible: boolean;
+  allowCompatibleMachineSwitch: boolean;
 }
 
-export interface SanPham {
-  id: string;
-  maSanPham: string;
-  tenSanPham: string;
-  model: string;
-  kdn: string;
-  nhomSanPham: string;
-  phienBan: string;
-  duongDanHoSo: string;
-  hinhAnh: string;
-  moTa: string;
-  updatedAt: string;
+export interface OptimizationAdjustment {
+  planCode: string;
+  partCode: string;
+  partName: string;
+  oldMachineCode: string;
+  newMachineCode: string;
+  oldStart: string;
+  newStart: string;
+  oldEnd: string;
+  newEnd: string;
+  reason: string;
 }
 
-export interface SanPhamCum {
-  id: string;
-  sanPhamId: string;
-  cumId: string;
-  soLuong: number;
+export interface ScheduleMetrics {
+  totalMachiningMinutes: number;
+  totalMoldChangeMinutes: number;
+  totalIdleMinutes: number;
+  setupCount: number;
+  teardownCount: number;
 }
 
-export interface SanPhamChiTiet {
-  id: string;
-  sanPhamId: string;
-  chiTietId: string;
-  soLuong: number;
+export interface OptimizationResult {
+  config: OptimizationConfig;
+  beforeTasks: ScheduleTask[];
+  afterTasks: ScheduleTask[];
+  beforeMetrics: ScheduleMetrics;
+  afterMetrics: ScheduleMetrics;
+  adjustedCount: number;
+  savedMinutes: number;
+  adjustments: OptimizationAdjustment[];
 }
 
-export interface RecentActivity {
-  id: string;
-  loai: 'Khuôn' | 'Chi tiết' | 'Cụm' | 'Công đoạn' | 'Sản phẩm' | 'Máy' | 'Danh mục';
-  ma: string;
-  ten: string;
-  hanhDong: 'Thêm mới' | 'Cập nhật' | 'Xóa' | 'Liên kết';
-  thoiGian: string;
+export interface QtsxSimulationDb {
+  processStages: ProcessStage[];
+  materials: MaterialItem[];
+  machines: Machine[];
+  molds: Mold[];
+  parts: ProductionPart[];
+  operationGroups: MoldOperationGroup[];
+  scheduleTasks: ScheduleTask[];
 }
 
-export interface QtsxDatabase {
-  loaiMay: SharedCatalogItem[];
-  loaiKhuon: SharedCatalogItem[];
-  vatLieu: SharedCatalogItem[];
-  vatLieuLongKhuon: SharedCatalogItem[];
-  lucDap: SharedCatalogItem[];
-  loaiPhoi: SharedCatalogItem[];
-  donViTinh: SharedCatalogItem[];
-  viTriLuuKhuon: SharedCatalogItem[];
-  congDoan: CongDoan[];
-  may: May[];
-  khuon: Khuon[];
-  chiTiet: ChiTiet[];
-  khuonChiTiet: KhuonChiTiet[];
-  chiTietChaCon: ChiTietChaCon[];
-  buocGiaCong: BuocGiaCong[];
-  cum: Cum[];
-  cumChiTiet: CumChiTiet[];
-  cumChaCon: CumChaCon[];
-  sanPham: SanPham[];
-  sanPhamCum: SanPhamCum[];
-  sanPhamChiTiet: SanPhamChiTiet[];
-  activities: RecentActivity[];
-}
-
-export interface BomTreeNode {
-  key: string;
-  nodeType: 'san-pham' | 'cum' | 'chi-tiet';
-  id: string;
-  ma: string;
-  ten: string;
-  soLuong: number;
-  congDoanTen?: string;
-  soBuocGiaCong?: number;
-  vatLieuTen?: string;
-  children: BomTreeNode[];
-}
-
-export interface FlattenedPartRequirement {
-  chiTietId: string;
-  maChiTiet: string;
-  tenChiTiet: string;
-  congDoanTen: string;
-  vatLieuTen: string;
-  soBuocGiaCong: number;
-  tongSoLuong: number;
-  nguonGoc: string[];
-}
-
-export interface WhereUsedItem {
-  id: string;
-  loaiDoiTuong: 'Chi tiết cha' | 'Cụm' | 'Sản phẩm';
-  ma: string;
-  ten: string;
-  soLuong: number;
-  quanHe: 'Trực tiếp' | 'Gián tiếp';
-  targetType: 'chi-tiet' | 'cum' | 'san-pham';
-  targetId: string;
+export interface FlattenedTreeRow {
+  rowKey: string;
+  part: ProductionPart;
+  level: number;
+  parentRowKey: string | null;
+  rootPartId: string;
+  isAssembly: boolean;
+  hasChildren: boolean;
+  /** Số lượng/bộ (trực tiếp hoặc quy đổi từ gốc theo cấp BOM) */
+  quantityPerSet: number;
+  /** Số lượng/đơn hàng (nhân từ đơn hàng gốc) */
+  orderQuantity: number;
+  /** Số lượng/chi tiết = quantityPerSet * orderQuantity */
+  totalPartQuantity: number;
 }

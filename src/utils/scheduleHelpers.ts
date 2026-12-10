@@ -1,0 +1,527 @@
+import {
+  ScheduleTask,
+  Machine,
+  Mold,
+  OptimizationConfig,
+  OptimizationResult,
+  OptimizationAdjustment,
+  ScheduleMetrics,
+} from '../types/qtsx';
+
+export const TODAY_STR = '2026-12-10';
+
+export function formatMinutesToDurationLabel(mins: number): string {
+  const hours = mins / 60;
+  if (Number.isInteger(hours)) {
+    return `${hours} giờ`;
+  }
+  return `${hours.toFixed(1).replace('.', ',')} giờ`;
+}
+
+export function toEpochMinutes(isoDatetime: string): number {
+  const [datePart, timePart] = isoDatetime.split('T');
+  const [y, m, d] = datePart.split('-').map(Number);
+  const [hh, mm] = (timePart || '00:00').split(':').map(Number);
+  const utc = Date.UTC(y, m - 1, d, hh, mm, 0);
+  return Math.floor(utc / 60000);
+}
+
+export function fromEpochMinutes(epochMins: number): string {
+  const dt = new Date(epochMins * 60000);
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  const hh = String(dt.getUTCHours()).padStart(2, '0');
+  const mm = String(dt.getUTCMinutes()).padStart(2, '0');
+  return `${y}-${m}-${d}T${hh}:${mm}`;
+}
+
+export function formatTimeOnly(isoDatetime: string): string {
+  return (isoDatetime.split('T')[1] || '00:00').slice(0, 5);
+}
+
+export function formatDateVi(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+export function addDays(dateStr: string, delta: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + delta));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+export function getTaskTotalMinutes(task: ScheduleTask): number {
+  return task.setupMinutes + task.machiningMinutes + task.teardownMinutes;
+}
+
+export function getTaskEndEpoch(task: ScheduleTask): number {
+  return toEpochMinutes(task.startTime) + getTaskTotalMinutes(task);
+}
+
+export interface DaySlicedSegment {
+  task: ScheduleTask;
+  /** Offset from 00:00 of targetDate in minutes [0..1440] */
+  dayStartMin: number;
+  dayEndMin: number;
+  setupSliceMin: number;
+  machiningSliceMin: number;
+  teardownSliceMin: number;
+  continuesFromPrevDay: boolean;
+  continuesToNextDay: boolean;
+}
+
+/**
+ * Slices a ScheduleTask onto a specific day [00:00..24:00].
+ * Properly splits cross-day tasks WITHOUT duplicating setup or teardown!
+ */
+export function sliceTaskForDay(task: ScheduleTask, targetDate: string): DaySlicedSegment | null {
+  const dayStartEpoch = toEpochMinutes(`${targetDate}T00:00`);
+  const dayEndEpoch = dayStartEpoch + 1440;
+
+  const taskStart = toEpochMinutes(task.startTime);
+  const setupEnd = taskStart + task.setupMinutes;
+  const machEnd = setupEnd + task.machiningMinutes;
+  const taskEnd = machEnd + task.teardownMinutes;
+
+  if (taskEnd <= dayStartEpoch || taskStart >= dayEndEpoch) {
+    return null;
+  }
+
+  const visStart = Math.max(taskStart, dayStartEpoch);
+  const visEnd = Math.min(taskEnd, dayEndEpoch);
+
+  const overlap = (a1: number, a2: number, b1: number, b2: number) =>
+    Math.max(0, Math.min(a2, b2) - Math.max(a1, b1));
+
+  const setupSliceMin = overlap(taskStart, setupEnd, visStart, visEnd);
+  const machiningSliceMin = overlap(setupEnd, machEnd, visStart, visEnd);
+  const teardownSliceMin = overlap(machEnd, taskEnd, visStart, visEnd);
+
+  return {
+    task,
+    dayStartMin: visStart - dayStartEpoch,
+    dayEndMin: visEnd - dayStartEpoch,
+    setupSliceMin,
+    machiningSliceMin,
+    teardownSliceMin,
+    continuesFromPrevDay: taskStart < dayStartEpoch,
+    continuesToNextDay: taskEnd > dayEndEpoch,
+  };
+}
+
+/**
+ * Checks whether a candidate time window overlaps any existing task on the same machine
+ */
+export function hasMachineOverlap(
+  machineId: string,
+  startEpoch: number,
+  endEpoch: number,
+  allTasks: ScheduleTask[],
+  ignoreTaskId?: string
+): ScheduleTask | null {
+  for (const t of allTasks) {
+    if (t.id === ignoreTaskId) continue;
+    if (t.machineId !== machineId) continue;
+    const tStart = toEpochMinutes(t.startTime);
+    const tEnd = getTaskEndEpoch(t);
+    if (startEpoch < tEnd && endEpoch > tStart) {
+      return t;
+    }
+  }
+  return null;
+}
+
+/**
+ * Finds the earliest conflict-free start time on a machine starting from preferredStartEpoch
+ */
+export function findNextFreeSlot(
+  machineId: string,
+  preferredStartEpoch: number,
+  durationMinutes: number,
+  allTasks: ScheduleTask[]
+): number {
+  const machineTasks = allTasks
+    .filter((t) => t.machineId === machineId)
+    .map((t) => ({ start: toEpochMinutes(t.startTime), end: getTaskEndEpoch(t) }))
+    .sort((a, b) => a.start - b.start);
+
+  let candidate = preferredStartEpoch;
+  for (const mt of machineTasks) {
+    if (candidate + durationMinutes <= mt.start) {
+      break;
+    }
+    if (candidate < mt.end) {
+      candidate = mt.end;
+    }
+  }
+  return candidate;
+}
+
+/**
+ * Checks compatibility of a set of tasks for merging
+ */
+export function checkMergeCompatibility(selected: ScheduleTask[]): {
+  compatible: boolean;
+  reason?: string;
+} {
+  if (selected.length < 2) {
+    return { compatible: false, reason: 'Vui lòng chọn ít nhất 2 kế hoạch để gộp.' };
+  }
+  const first = selected[0];
+  for (const t of selected) {
+    if (t.status !== 'Chưa thực hiện') {
+      return {
+        compatible: false,
+        reason: `Kế hoạch ${t.planCode} ở trạng thái "${t.status}", chỉ được gộp kế hoạch "Chưa thực hiện".`,
+      };
+    }
+    if (t.machineId !== first.machineId) {
+      return {
+        compatible: false,
+        reason: `Các kế hoạch phải thực hiện trên cùng một máy (${t.planCode} khác máy).`,
+      };
+    }
+    if (!first.moldId || !t.moldId || t.moldId !== first.moldId) {
+      return {
+        compatible: false,
+        reason: `Các kế hoạch phải sử dụng cùng một khuôn (${t.planCode} không cùng khuôn ${first.moldCode || 'đã chọn'}).`,
+      };
+    }
+    if (t.partId !== first.partId || t.stepId !== first.stepId) {
+      return {
+        compatible: false,
+        reason: `Kế hoạch ${t.planCode} (${t.partCode} - ${t.stepName}) không cùng chi tiết và bước gia công với ${first.planCode}.`,
+      };
+    }
+  }
+  return { compatible: true };
+}
+
+export function buildMergedTask(selected: ScheduleTask[]): {
+  mergedTask: ScheduleTask;
+  totalQty: number;
+  beforeTotalMinutes: number;
+  afterTotalMinutes: number;
+  savedSetupCount: number;
+  savedTeardownCount: number;
+  savedMinutes: number;
+} {
+  const sorted = [...selected].sort(
+    (a, b) => toEpochMinutes(a.startTime) - toEpochMinutes(b.startTime)
+  );
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
+
+  const totalQty = sorted.reduce((acc, t) => acc + t.quantity, 0);
+  const totalMachining = sorted.reduce((acc, t) => acc + t.machiningMinutes, 0);
+  const beforeTotalMinutes = sorted.reduce((acc, t) => acc + getTaskTotalMinutes(t), 0);
+
+  const setupMin = first.setupMinutes;
+  const teardownMin = last.teardownMinutes;
+  const afterTotalMinutes = setupMin + totalMachining + teardownMin;
+
+  const savedSetupCount = sorted.length - 1;
+  const savedTeardownCount = sorted.length - 1;
+  const savedMinutes = beforeTotalMinutes - afterTotalMinutes;
+
+  const sources = sorted.flatMap((t) =>
+    t.isMerged && t.mergedSources
+      ? t.mergedSources
+      : [
+          {
+            id: t.id,
+            planCode: t.planCode,
+            partId: t.partId,
+            partCode: t.partCode,
+            partName: t.partName,
+            stepId: t.stepId,
+            stepName: t.stepName,
+            quantity: t.quantity,
+            machiningMinutes: t.machiningMinutes,
+          },
+        ]
+  );
+
+  const mergedTask: ScheduleTask = {
+    ...first,
+    id: `merged_${Date.now()}`,
+    planCode: `GP-${first.planCode}`,
+    quantity: totalQty,
+    startTime: first.startTime,
+    setupMinutes: setupMin,
+    machiningMinutes: totalMachining,
+    teardownMinutes: teardownMin,
+    isMerged: true,
+    mergedSources: sources,
+    note: `Gộp từ ${sources.length} kế hoạch nguồn (${sources.map((s) => s.planCode).join(', ')})`,
+  };
+
+  return {
+    mergedTask,
+    totalQty,
+    beforeTotalMinutes,
+    afterTotalMinutes,
+    savedSetupCount,
+    savedTeardownCount,
+    savedMinutes,
+  };
+}
+
+export function computeDayMetrics(tasks: ScheduleTask[], targetDate: string, machines: Machine[]): ScheduleMetrics {
+  const slices = tasks
+    .map((t) => ({ task: t, slice: sliceTaskForDay(t, targetDate) }))
+    .filter((x): x is { task: ScheduleTask; slice: DaySlicedSegment } => Boolean(x.slice));
+
+  let totalMachiningMinutes = 0;
+  let totalMoldChangeMinutes = 0;
+  let setupCount = 0;
+  let teardownCount = 0;
+
+  for (const { slice } of slices) {
+    totalMachiningMinutes += slice.machiningSliceMin;
+    totalMoldChangeMinutes += slice.setupSliceMin + slice.teardownSliceMin;
+    if (slice.setupSliceMin > 0) setupCount += 1;
+    if (slice.teardownSliceMin > 0) teardownCount += 1;
+  }
+
+  // Idle time within working span [07:00..22:00] across active machines that have plans
+  const activeMachineIds = new Set(slices.map((s) => s.task.machineId));
+  let totalIdleMinutes = 0;
+  for (const m of machines) {
+    if (!activeMachineIds.has(m.id)) continue;
+    const mSlices = slices
+      .filter((s) => s.task.machineId === m.id)
+      .sort((a, b) => a.slice.dayStartMin - b.slice.dayStartMin);
+    if (mSlices.length > 0) {
+      const firstStart = mSlices[0].slice.dayStartMin;
+      const lastEnd = Math.max(...mSlices.map((s) => s.slice.dayEndMin));
+      const busy = mSlices.reduce((acc, s) => acc + (s.slice.dayEndMin - s.slice.dayStartMin), 0);
+      totalIdleMinutes += Math.max(0, lastEnd - firstStart - busy);
+    }
+  }
+
+  return {
+    totalMachiningMinutes,
+    totalMoldChangeMinutes,
+    totalIdleMinutes,
+    setupCount,
+    teardownCount,
+  };
+}
+
+/**
+ * Optimization engine simulating real-world scheduling optimization on targetDate
+ */
+export function runScheduleOptimization(
+  allTasks: ScheduleTask[],
+  machines: Machine[],
+  _molds: Mold[],
+  config: OptimizationConfig
+): OptimizationResult {
+  const { targetDate, machineScope, goal, keepInProgressAndDone, suggestMergeCompatible, allowCompatibleMachineSwitch } =
+    config;
+
+  const scopedMachines =
+    machineScope === 'all' ? machines : machines.filter((m) => m.id === machineScope);
+  const scopedMachineIds = new Set(scopedMachines.map((m) => m.id));
+
+  // Filter tasks appearing on targetDate & within scope
+  const dayTasks = allTasks.filter(
+    (t) => scopedMachineIds.has(t.machineId) && sliceTaskForDay(t, targetDate) !== null
+  );
+  const otherTasks = allTasks.filter(
+    (t) => !(scopedMachineIds.has(t.machineId) && sliceTaskForDay(t, targetDate) !== null)
+  );
+
+  const beforeMetrics = computeDayMetrics(dayTasks, targetDate, scopedMachines);
+
+  // Separate fixed vs movable tasks
+  const fixedTasks: ScheduleTask[] = [];
+  let movableTasks: ScheduleTask[] = [];
+
+  for (const t of dayTasks) {
+    const isCrossDayPrev = toEpochMinutes(t.startTime) < toEpochMinutes(`${targetDate}T00:00`);
+    if (
+      isCrossDayPrev ||
+      (keepInProgressAndDone && (t.status === 'Đang thực hiện' || t.status === 'Đã hoàn thành'))
+    ) {
+      fixedTasks.push({ ...t });
+    } else {
+      movableTasks.push({ ...t });
+    }
+  }
+
+  const adjustments: OptimizationAdjustment[] = [];
+
+  // Optional step 1: Merge compatible tasks (same machine + same mold + same part/step)
+  if (suggestMergeCompatible) {
+    const groups = new Map<string, ScheduleTask[]>();
+    const ungrouped: ScheduleTask[] = [];
+    for (const t of movableTasks) {
+      if (t.moldId) {
+        const key = `${t.machineId}__${t.moldId}__${t.partId}__${t.stepId}`;
+        const arr = groups.get(key) || [];
+        arr.push(t);
+        groups.set(key, arr);
+      } else {
+        ungrouped.push(t);
+      }
+    }
+
+    const nextMovable: ScheduleTask[] = [...ungrouped];
+    for (const [, grp] of groups) {
+      if (grp.length >= 2) {
+        const { mergedTask } = buildMergedTask(grp);
+        nextMovable.push(mergedTask);
+        const mCode = machines.find((m) => m.id === mergedTask.machineId)?.machineCode || '';
+        adjustments.push({
+          planCode: mergedTask.planCode,
+          partCode: mergedTask.partCode,
+          partName: mergedTask.partName,
+          oldMachineCode: mCode,
+          newMachineCode: mCode,
+          oldStart: formatTimeOnly(grp[0].startTime),
+          newStart: formatTimeOnly(mergedTask.startTime),
+          oldEnd: formatTimeOnly(fromEpochMinutes(getTaskEndEpoch(grp[grp.length - 1]))),
+          newEnd: formatTimeOnly(fromEpochMinutes(getTaskEndEpoch(mergedTask))),
+          reason: `Gộp ${grp.length} kế hoạch cùng khuôn ${mergedTask.moldCode}`,
+        });
+      } else {
+        nextMovable.push(...grp);
+      }
+    }
+    movableTasks = nextMovable;
+  }
+
+  // Sort movable tasks based on optimization goal
+  movableTasks.sort((a, b) => {
+    if (goal === 'reduce_mold_changes') {
+      const ma = `${a.moldId || 'zzz'}_${a.partCode}`;
+      const mb = `${b.moldId || 'zzz'}_${b.partCode}`;
+      return ma.localeCompare(mb);
+    }
+    if (goal === 'minimize_makespan' || goal === 'balance_load') {
+      return getTaskTotalMinutes(b) - getTaskTotalMinutes(a);
+    }
+    // reduce_idle_time
+    return toEpochMinutes(a.startTime) - toEpochMinutes(b.startTime);
+  });
+
+  const placedTasks: ScheduleTask[] = [...fixedTasks];
+  const dayWorkStartEpoch = toEpochMinutes(`${targetDate}T07:00`);
+
+  // Track machine load for load balancing
+  const getMachineLoad = (machineId: string) =>
+    placedTasks
+      .filter((t) => t.machineId === machineId)
+      .reduce((acc, t) => acc + getTaskTotalMinutes(t), 0);
+
+  for (const task of movableTasks) {
+    let targetMachineId = task.machineId;
+    const origMachine = machines.find((m) => m.id === task.machineId);
+
+    // Optional compatible machine switch (same processStage & sufficient tonnage)
+    if (allowCompatibleMachineSwitch && origMachine && scopedMachines.length > 1) {
+      const compatibleMachines = scopedMachines.filter(
+        (m) =>
+          m.processStageId === origMachine.processStageId &&
+          m.tonnage >= origMachine.tonnage &&
+          m.status !== 'Bảo trì'
+      );
+
+      if (compatibleMachines.length > 1) {
+        if (goal === 'balance_load') {
+          compatibleMachines.sort((a, b) => getMachineLoad(a.id) - getMachineLoad(b.id));
+          targetMachineId = compatibleMachines[0].id;
+        } else if (goal === 'reduce_mold_changes' && task.moldId) {
+          const sameMoldMachine = compatibleMachines.find((cm) =>
+            placedTasks.some((pt) => pt.machineId === cm.id && pt.moldId === task.moldId)
+          );
+          if (sameMoldMachine) targetMachineId = sameMoldMachine.id;
+        } else if (goal === 'minimize_makespan' || goal === 'reduce_idle_time') {
+          // Pick machine yielding earliest finish
+          let bestMachineId = targetMachineId;
+          let bestStart = Infinity;
+          for (const cm of compatibleMachines) {
+            const slot = findNextFreeSlot(
+              cm.id,
+              dayWorkStartEpoch,
+              getTaskTotalMinutes(task),
+              placedTasks
+            );
+            if (slot < bestStart) {
+              bestStart = slot;
+              bestMachineId = cm.id;
+            }
+          }
+          targetMachineId = bestMachineId;
+        }
+      }
+    }
+
+    // Group adjacent tasks with same mold when reducing mold changes
+    let preferredStart = dayWorkStartEpoch;
+    if (goal === 'reduce_mold_changes' && task.moldId) {
+      const sameMoldOnMachine = placedTasks
+        .filter((pt) => pt.machineId === targetMachineId && pt.moldId === task.moldId)
+        .sort((a, b) => getTaskEndEpoch(b) - getTaskEndEpoch(a));
+      if (sameMoldOnMachine.length > 0) {
+        preferredStart = Math.max(dayWorkStartEpoch, getTaskEndEpoch(sameMoldOnMachine[0]));
+      }
+    }
+
+    const totalDur = getTaskTotalMinutes(task);
+    const chosenStartEpoch = findNextFreeSlot(targetMachineId, preferredStart, totalDur, placedTasks);
+    const newStartIso = fromEpochMinutes(chosenStartEpoch);
+    const newEndIso = fromEpochMinutes(chosenStartEpoch + totalDur);
+
+    const updatedTask: ScheduleTask = {
+      ...task,
+      machineId: targetMachineId,
+      startTime: newStartIso,
+    };
+    placedTasks.push(updatedTask);
+
+    const oldMCode = origMachine?.machineCode || '';
+    const newMCode = machines.find((m) => m.id === targetMachineId)?.machineCode || '';
+
+    if (newStartIso !== task.startTime || targetMachineId !== task.machineId) {
+      const reasons: string[] = [];
+      if (targetMachineId !== task.machineId) reasons.push(`Chuyển máy cân bằng tải (${oldMCode} → ${newMCode})`);
+      if (newStartIso !== task.startTime) reasons.push('Dồn lịch lấp khoảng trống chờ máy');
+      if (goal === 'reduce_mold_changes') reasons.push('Xếp gần nhóm khuôn tương thích');
+
+      adjustments.push({
+        planCode: task.planCode,
+        partCode: task.partCode,
+        partName: task.partName,
+        oldMachineCode: oldMCode,
+        newMachineCode: newMCode,
+        oldStart: formatTimeOnly(task.startTime),
+        newStart: formatTimeOnly(newStartIso),
+        oldEnd: formatTimeOnly(fromEpochMinutes(getTaskEndEpoch(task))),
+        newEnd: formatTimeOnly(newEndIso),
+        reason: reasons[0] || 'Tối ưu trình tự gia công',
+      });
+    }
+  }
+
+  const afterMetrics = computeDayMetrics(placedTasks, targetDate, scopedMachines);
+  const beforeTotalBusy = beforeMetrics.totalMoldChangeMinutes + beforeMetrics.totalIdleMinutes;
+  const afterTotalBusy = afterMetrics.totalMoldChangeMinutes + afterMetrics.totalIdleMinutes;
+
+  return {
+    config,
+    beforeTasks: dayTasks,
+    afterTasks: [...otherTasks, ...placedTasks],
+    beforeMetrics,
+    afterMetrics,
+    adjustedCount: adjustments.length,
+    savedMinutes: Math.max(0, beforeTotalBusy - afterTotalBusy),
+    adjustments,
+  };
+}
