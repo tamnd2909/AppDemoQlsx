@@ -273,6 +273,7 @@ export const ScheduleTaskDetailModal: React.FC<ScheduleTaskDetailModalProps> = (
               <thead>
                 <tr className="bg-[#3265B4] text-white text-left">
                   <th className="px-3 py-1.5 border-r border-[#275193]">Mã kế hoạch nguồn</th>
+                  <th className="px-3 py-1.5 border-r border-[#275193]">Khuôn</th>
                   <th className="px-3 py-1.5 border-r border-[#275193]">Mã chi tiết</th>
                   <th className="px-3 py-1.5 border-r border-[#275193]">Bước gia công</th>
                   <th className="px-3 py-1.5 border-r border-[#275193] text-right">SL gia công</th>
@@ -284,6 +285,9 @@ export const ScheduleTaskDetailModal: React.FC<ScheduleTaskDetailModalProps> = (
                   <tr key={src.id} className="border-b border-slate-200">
                     <td className="px-3 py-1.5 border-r border-slate-200 font-mono-code font-semibold text-[#1B3A6B]">
                       {src.planCode}
+                    </td>
+                    <td className="px-3 py-1.5 border-r border-slate-200 font-mono-code text-slate-700">
+                      {src.moldCode || task.moldCode}
                     </td>
                     <td className="px-3 py-1.5 border-r border-slate-200 font-mono-code">
                       {src.partCode}

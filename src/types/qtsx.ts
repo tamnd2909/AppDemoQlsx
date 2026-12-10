@@ -136,6 +136,8 @@ export interface MergedSourcePlan {
   partName: string;
   stepId: string;
   stepName: string;
+  moldId?: string | null;
+  moldCode?: string;
   quantity: number;
   machiningMinutes: number;
 }
