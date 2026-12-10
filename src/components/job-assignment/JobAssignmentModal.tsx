@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Check, ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { ModalShell } from '../common/ModalShell';
-import { FlattenedTreeRow, ProductionPart } from '../../types/qtsx';
+import { JobAssignmentNode, ProductionPart } from '../../types/qtsx';
 import { useQtsx } from '../../context/QtsxContext';
 import { TODAY_STR } from '../../utils/scheduleHelpers';
 
@@ -10,141 +10,127 @@ interface JobAssignmentModalProps {
   onClose: () => void;
 }
 
-interface AssignmentNode {
+interface ModalAssignmentEntry {
   uid: string;
-  part: ProductionPart;
-  level: number;
-  bomFactor: number; // quantityPerSet relative to direct parent (1 for root)
-  quantityPerSet: number; // cumulative SL/bộ
-  orderQuantity: number; // SL/đơn hàng
-  children: AssignmentNode[];
+  assignmentType: 'assembly' | 'single';
+  rootNode: JobAssignmentNode;
 }
 
-interface FlattenedAssignmentItem {
-  node: AssignmentNode;
+interface FlattenedModalRow {
+  entryUid: string;
+  entryType: 'assembly' | 'single';
+  node: JobAssignmentNode;
   stt: string;
-  rootUid: string;
-  totalPartQuantity: number;
 }
 
-let uidSeq = 1;
-function nextUid(prefix: string): string {
-  uidSeq += 1;
-  return `${prefix}_${Date.now()}_${uidSeq}`;
+let modalUidSeq = 1;
+function genNodeUid(prefix: string): string {
+  modalUidSeq += 1;
+  return `${prefix}_${Date.now()}_${modalUidSeq}`;
 }
 
-function buildAssignmentNode(
+function formatPartDimensions(p: ProductionPart): string {
+  if (p.outerDiameter > 0) {
+    return `Ø${p.outerDiameter}${p.interDiameter > 0 ? `/Ø${p.interDiameter}` : ''} × ${p.partLength} mm`;
+  }
+  if (p.partLength > 0 && p.partWidth > 0) {
+    return `${p.partLength} × ${p.partWidth} × ${p.partThickness} mm`;
+  }
+  return p.sectionSpec || '—';
+}
+
+function buildModalNodeTree(
   part: ProductionPart,
   allParts: ProductionPart[],
+  stageMap: Map<string, string>,
+  assignmentType: 'assembly' | 'single',
   level: number,
   bomFactor: number,
-  parentCumulativePerSet: number,
-  rootOrderQuantity: number,
+  parentQuantityPerSet: number,
+  rootQuantity: number,
   visited: Set<string>
-): AssignmentNode {
-  const cumulativePerSet = level === 0 ? 1 : parentCumulativePerSet * bomFactor;
+): JobAssignmentNode {
+  const quantityPerSet = level === 0 ? 1 : parentQuantityPerSet * bomFactor;
   const nextVisited = new Set(visited);
   nextVisited.add(part.id);
 
-  const children: AssignmentNode[] = [];
-  if (part.bomItems.length > 0) {
-    part.bomItems.forEach((bom) => {
-      if (nextVisited.has(bom.childPartId)) return;
-      const childPart = allParts.find((p) => p.id === bom.childPartId);
-      if (!childPart) return;
-      children.push(
-        buildAssignmentNode(
-          childPart,
-          allParts,
-          level + 1,
-          bom.quantityPerSet,
-          cumulativePerSet,
-          rootOrderQuantity,
-          nextVisited
-        )
-      );
-    });
-  }
+  const children: JobAssignmentNode[] =
+    assignmentType === 'assembly'
+      ? part.bomItems
+          .filter((b) => !nextVisited.has(b.childPartId) && allParts.some((x) => x.id === b.childPartId))
+          .map((b) => {
+            const childPart = allParts.find((x) => x.id === b.childPartId)!;
+            return buildModalNodeTree(
+              childPart,
+              allParts,
+              stageMap,
+              'assembly',
+              level + 1,
+              b.quantityPerSet,
+              quantityPerSet,
+              rootQuantity,
+              nextVisited
+            );
+          })
+      : [];
 
   return {
-    uid: nextUid(`node_${part.id}`),
-    part,
+    id: genNodeUid(`n_${part.id}`),
+    partId: part.id,
+    partCode: part.partCode,
+    partName: part.partName,
+    processStageId: part.primaryProcessStageId,
+    processStageName: stageMap.get(part.primaryProcessStageId) || 'Chưa xác định',
+    materialCode: part.materialCode,
+    materialName: part.materialName,
+    dimensions: formatPartDimensions(part),
     level,
     bomFactor,
-    quantityPerSet: cumulativePerSet,
-    orderQuantity: rootOrderQuantity,
+    quantity: rootQuantity,
+    quantityPerSet,
+    orderQuantity: rootQuantity * quantityPerSet,
+    isAssembly: children.length > 0,
     children,
   };
 }
 
-function recalculateSubtreePerSet(node: AssignmentNode, newPerSet: number): AssignmentNode {
+function recalculateSubtree(
+  node: JobAssignmentNode,
+  rootQuantity: number,
+  nodeQuantityPerSet: number
+): JobAssignmentNode {
+  const safeQty = Math.max(0, Math.round(rootQuantity));
+  const safePerSet = Math.max(0, Math.round(nodeQuantityPerSet));
   return {
     ...node,
-    quantityPerSet: newPerSet,
+    quantity: safeQty,
+    quantityPerSet: safePerSet,
+    orderQuantity: safeQty * safePerSet,
     children: node.children.map((ch) =>
-      recalculateSubtreePerSet(ch, newPerSet * ch.bomFactor)
+      recalculateSubtree(ch, safeQty, safePerSet * ch.bomFactor)
     ),
   };
 }
 
-function recalculateSubtreeOrderQty(node: AssignmentNode, newOrderQty: number): AssignmentNode {
-  return {
-    ...node,
-    orderQuantity: newOrderQty,
-    children: node.children.map((ch) => recalculateSubtreeOrderQty(ch, newOrderQty)),
-  };
+function parsePositiveIntInput(rawVal: string): number | null {
+  if (rawVal === '') return 0;
+  const digits = rawVal.replace(/[^\d]/g, '');
+  if (!digits) return 0;
+  const parsed = parseInt(digits, 10);
+  if (Number.isNaN(parsed)) return null;
+  return parsed;
 }
 
-function updateNodeInTree(
-  nodes: AssignmentNode[],
-  targetUid: string,
-  updater: (node: AssignmentNode) => AssignmentNode
-): AssignmentNode[] {
-  return nodes.map((n) => {
-    if (n.uid === targetUid) {
-      return updater(n);
-    }
-    if (n.children.length > 0) {
-      return { ...n, children: updateNodeInTree(n.children, targetUid, updater) };
-    }
-    return n;
-  });
-}
-
-function removeNodeFromTree(nodes: AssignmentNode[], targetUid: string): AssignmentNode[] {
-  return nodes
-    .filter((n) => n.uid !== targetUid)
-    .map((n) =>
-      n.children.length > 0 ? { ...n, children: removeNodeFromTree(n.children, targetUid) } : n
-    );
-}
-
-function flattenAssignmentTrees(trees: AssignmentNode[]): FlattenedAssignmentItem[] {
-  const result: FlattenedAssignmentItem[] = [];
-
-  const walk = (node: AssignmentNode, sttPrefix: string, rootUid: string) => {
-    result.push({
-      node,
-      stt: sttPrefix,
-      rootUid,
-      totalPartQuantity: node.quantityPerSet * node.orderQuantity,
-    });
-    node.children.forEach((ch, idx) => {
-      walk(ch, `${sttPrefix}.${idx + 1}`, rootUid);
-    });
-  };
-
-  trees.forEach((root, idx) => {
-    walk(root, String(idx + 1), root.uid);
-  });
-
-  return result;
+function blockNonIntegerKeys(e: React.KeyboardEvent<HTMLInputElement>) {
+  if (['-', '+', 'e', 'E', '.', ','].includes(e.key)) {
+    e.preventDefault();
+  }
 }
 
 export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, onClose }) => {
-  const { db, assignJobsToMachine, setSelectedScheduleDate, showToast } = useQtsx();
+  const { db, createJobAssignments, setSelectedScheduleDate, showToast } = useQtsx();
 
-  // Area 1: Part Picker state
+  // Area 1: Part Picker
   const [pickerExpanded, setPickerExpanded] = useState(true);
   const [pickerSearch, setPickerSearch] = useState('');
   const [pickerStageFilter, setPickerStageFilter] = useState('all');
@@ -153,13 +139,11 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
   const [pickerPageSize, setPickerPageSize] = useState(10);
   const [pickedPartIds, setPickedPartIds] = useState<Set<string>>(new Set());
 
-  // Area 2: Added Assignment Trees
-  const [assignmentTrees, setAssignmentTrees] = useState<AssignmentNode[]>([]);
+  // Area 2: Added Entries
+  const [entries, setEntries] = useState<ModalAssignmentEntry[]>([]);
 
-  // Area 3: Single Machine & Assignment Date
+  // Area 3: Machine & Assignment Date
   const [selectedMachineId, setSelectedMachineId] = useState('');
-  const [machineQuery, setMachineQuery] = useState('');
-  const [machineDropdownOpen, setMachineDropdownOpen] = useState(false);
   const [targetDate, setTargetDate] = useState(TODAY_STR);
 
   const stageMap = useMemo(() => {
@@ -168,7 +152,6 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
     return m;
   }, [db.processStages]);
 
-  // Reset modal cleanly on open
   useEffect(() => {
     if (!open) return;
     setPickerExpanded(true);
@@ -178,20 +161,17 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
     setPickerPage(1);
     setPickerPageSize(10);
     setPickedPartIds(new Set());
-    setAssignmentTrees([]);
+    setEntries([]);
     setSelectedMachineId('');
-    setMachineQuery('');
-    setMachineDropdownOpen(false);
     setTargetDate(TODAY_STR);
   }, [open]);
 
-  // Parts already added at root level in Area 2 must NOT appear in Area 1 picker
+  // Root parts already added cannot be picked twice
   const addedRootPartIds = useMemo(
-    () => new Set(assignmentTrees.map((n) => n.part.id)),
-    [assignmentTrees]
+    () => new Set(entries.map((e) => e.rootNode.partId)),
+    [entries]
   );
 
-  // Filtered candidate parts for Area 1
   const filteredPickerParts = useMemo(() => {
     const q = pickerSearch.trim().toLowerCase();
     return db.parts.filter((p) => {
@@ -247,182 +227,127 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
   const handleAddSelectedParts = () => {
     if (pickedPartIds.size === 0) return;
 
-    const newTrees: AssignmentNode[] = [];
+    const newEntries: ModalAssignmentEntry[] = [];
     db.parts.forEach((p) => {
       if (!pickedPartIds.has(p.id) || addedRootPartIds.has(p.id)) return;
-      const defaultOrder = p.orderQuantity > 0 ? p.orderQuantity : 100;
-      newTrees.push(
-        buildAssignmentNode(p, db.parts, 0, 1, 1, defaultOrder, new Set())
+      const entryType: 'assembly' | 'single' = p.bomItems.length > 0 ? 'assembly' : 'single';
+      const defaultQuantity = p.orderQuantity > 0 ? Math.round(p.orderQuantity) : 100;
+      const rootNode = buildModalNodeTree(
+        p,
+        db.parts,
+        stageMap,
+        entryType,
+        0,
+        1,
+        1,
+        defaultQuantity,
+        new Set()
       );
+      newEntries.push({
+        uid: genNodeUid(`entry_${p.id}`),
+        assignmentType: entryType,
+        rootNode,
+      });
     });
 
-    setAssignmentTrees((prev) => [...prev, ...newTrees]);
+    setEntries((prev) => [...prev, ...newEntries]);
     setPickedPartIds(new Set());
     setPickerExpanded(false);
   };
 
-  // Flattened rows for Area 2 Tree Table
-  const flattenedRows = useMemo(
-    () => flattenAssignmentTrees(assignmentTrees),
-    [assignmentTrees]
-  );
-
-  // Quantity handlers
-  const handleChangePerSet = (uid: string, rawVal: string) => {
-    const val = rawVal === '' ? 0 : Math.max(0, Number(rawVal));
-    if (Number.isNaN(val)) return;
-    setAssignmentTrees((prev) =>
-      updateNodeInTree(prev, uid, (node) => recalculateSubtreePerSet(node, val))
-    );
-  };
-
-  const handleChangeOrderQty = (uid: string, rawVal: string) => {
-    const val = rawVal === '' ? 0 : Math.max(0, Math.round(Number(rawVal)));
-    if (Number.isNaN(val)) return;
-    setAssignmentTrees((prev) =>
-      updateNodeInTree(prev, uid, (node) => recalculateSubtreeOrderQty(node, val))
-    );
-  };
-
-  const handleRemoveRow = (uid: string) => {
-    setAssignmentTrees((prev) => removeNodeFromTree(prev, uid));
-  };
-
-  // Validate quantities
-  const allQuantitiesValid = useMemo(() => {
-    if (flattenedRows.length === 0) return false;
-    return flattenedRows.every(
-      (item) => item.node.quantityPerSet > 0 && item.node.orderQuantity > 0
-    );
-  }, [flattenedRows]);
-
-  // Machine compatibility check
-  const evaluateMachineCompatibility = useMemo(() => {
-    return (machineId: string): { compatible: boolean; reason?: string } => {
-      if (!machineId) {
-        return { compatible: false, reason: 'Chưa chọn máy thực hiện.' };
-      }
-      const machine = db.machines.find((m) => m.id === machineId);
-      if (!machine) {
-        return { compatible: false, reason: 'Không tìm thấy thông tin máy.' };
-      }
-      if (machine.status === 'Bảo trì') {
-        return {
-          compatible: false,
-          reason: `Máy ${machine.machineCode} (${machine.machineName}) đang ở trạng thái Bảo trì.`,
-        };
-      }
-      if (flattenedRows.length === 0) {
-        return { compatible: true };
-      }
-
-      // Check leaf/independent parts (and assembly if it has no children) against machine stage & tonnage
-      const itemsToCheck = flattenedRows.filter((item) => item.node.children.length === 0);
-      const effectiveItems = itemsToCheck.length > 0 ? itemsToCheck : flattenedRows;
-
-      const stageName = stageMap.get(machine.processStageId) || '';
-      for (const item of effectiveItems) {
-        const part = item.node.part;
-        const partSupportsStage =
-          part.primaryProcessStageId === machine.processStageId ||
-          part.processes.some((pg) => pg.processStageId === machine.processStageId);
-
-        if (!partSupportsStage) {
-          const partStages =
-            part.processes.length > 0
-              ? part.processes.map((pg) => pg.processStageName).join(', ')
-              : stageMap.get(part.primaryProcessStageId) || 'Chưa xác định';
-          return {
-            compatible: false,
-            reason: `Chi tiết ${part.partCode} (${partStages}) không tương thích với công đoạn "${stageName}" của máy ${machine.machineCode}.`,
-          };
-        }
-
-        // Check mold required tonnage on matching process step if linked
-        const matchingGroup =
-          part.processes.find((pg) => pg.processStageId === machine.processStageId) ||
-          part.processes[0];
-        const stepId = matchingGroup?.steps[0]?.id;
-        if (stepId) {
-          const opGroup = db.operationGroups.find(
-            (og) => og.isActive && og.processStepIds.includes(stepId)
-          );
-          const mold = opGroup ? db.molds.find((m) => m.id === opGroup.moldId) : undefined;
-          if (mold && mold.tonnageRequired > 0 && machine.tonnage > 0 && machine.tonnage < mold.tonnageRequired) {
-            return {
-              compatible: false,
-              reason: `Khuôn ${mold.moldCode} cho ${part.partCode} yêu cầu lực dập ${mold.tonnageRequired}T, vượt quá công suất máy ${machine.machineCode} (${machine.tonnage}T).`,
-            };
-          }
-        }
-      }
-
-      return { compatible: true };
+  // Flatten entries for Area 2 Tree Table
+  const flattenedRows = useMemo<FlattenedModalRow[]>(() => {
+    const list: FlattenedModalRow[] = [];
+    const walk = (
+      entryUid: string,
+      entryType: 'assembly' | 'single',
+      node: JobAssignmentNode,
+      stt: string
+    ) => {
+      list.push({ entryUid, entryType, node, stt });
+      node.children.forEach((ch, idx) => {
+        walk(entryUid, entryType, ch, `${stt}.${idx + 1}`);
+      });
     };
-  }, [db.machines, db.operationGroups, db.molds, flattenedRows, stageMap]);
 
-  const selectedMachine = db.machines.find((m) => m.id === selectedMachineId);
-  const machineCheck = useMemo(
-    () => evaluateMachineCompatibility(selectedMachineId),
-    [evaluateMachineCompatibility, selectedMachineId]
-  );
-
-  const filteredMachines = useMemo(() => {
-    const q = machineQuery.trim().toLowerCase();
-    if (!q) return db.machines;
-    return db.machines.filter((m) => {
-      const label = `${m.machineCode} – ${m.machineName}`.toLowerCase();
-      return (
-        label.includes(q) ||
-        m.machineCode.toLowerCase().includes(q) ||
-        m.machineName.toLowerCase().includes(q) ||
-        (stageMap.get(m.processStageId) || '').toLowerCase().includes(q)
-      );
+    entries.forEach((entry, idx) => {
+      walk(entry.uid, entry.assignmentType, entry.rootNode, String(idx + 1));
     });
-  }, [db.machines, machineQuery, stageMap]);
+    return list;
+  }, [entries]);
+
+  const handleRootQuantityChange = (entryUid: string, rawVal: string) => {
+    const val = parsePositiveIntInput(rawVal);
+    if (val === null) return;
+    setEntries((prev) =>
+      prev.map((e) =>
+        e.uid === entryUid
+          ? {
+              ...e,
+              rootNode: recalculateSubtree(e.rootNode, val, e.rootNode.quantityPerSet),
+            }
+          : e
+      )
+    );
+  };
+
+  const handleRootQuantityPerSetChange = (entryUid: string, rawVal: string) => {
+    const val = parsePositiveIntInput(rawVal);
+    if (val === null) return;
+    setEntries((prev) =>
+      prev.map((e) =>
+        e.uid === entryUid
+          ? {
+              ...e,
+              rootNode: recalculateSubtree(e.rootNode, e.rootNode.quantity, val),
+            }
+          : e
+      )
+    );
+  };
+
+  const handleRemoveEntry = (entryUid: string) => {
+    setEntries((prev) => prev.filter((e) => e.uid !== entryUid));
+  };
+
+  // Quantities check: must be positive integers (>= 1)
+  const allQuantitiesValid = useMemo(() => {
+    if (entries.length === 0) return false;
+    return entries.every(
+      (e) =>
+        Number.isInteger(e.rootNode.quantity) &&
+        e.rootNode.quantity >= 1 &&
+        Number.isInteger(e.rootNode.quantityPerSet) &&
+        e.rootNode.quantityPerSet >= 1
+    );
+  }, [entries]);
 
   const canConfirm =
-    flattenedRows.length > 0 &&
-    Boolean(selectedMachineId) &&
-    Boolean(targetDate) &&
-    allQuantitiesValid &&
-    machineCheck.compatible;
+    entries.length > 0 && Boolean(selectedMachineId) && Boolean(targetDate) && allQuantitiesValid;
 
   const handleConfirm = () => {
     if (!canConfirm) return;
-
-    const scopeRows: FlattenedTreeRow[] = flattenedRows.map((item) => ({
-      rowKey: item.node.uid,
-      part: item.node.part,
-      level: item.node.level,
-      parentRowKey: null,
-      rootPartId: item.rootUid,
-      isAssembly: item.node.children.length > 0,
-      hasChildren: item.node.children.length > 0,
-      quantityPerSet: item.node.quantityPerSet,
-      orderQuantity: item.node.orderQuantity,
-      totalPartQuantity: item.totalPartQuantity,
+    const payload = entries.map((e) => ({
+      assignmentType: e.assignmentType,
+      rootNode: e.rootNode,
     }));
-
-    const res = assignJobsToMachine(scopeRows, selectedMachineId, targetDate, '07:30');
+    const res = createJobAssignments(payload, selectedMachineId, targetDate);
     setSelectedScheduleDate(targetDate);
     onClose();
     showToast(
       'success',
-      `Đã giao ${res.createdCount} kế hoạch lên máy ${selectedMachine?.machineCode || ''}`,
-      `Dữ liệu đã được đồng bộ sang Lịch phân bổ ngày ${targetDate.split('-').reverse().join('/')}.`
+      `Đã tạo ${res.createdAssignments} công việc giao`,
+      `Đã chuyển các chi tiết cần gia công thành bảng phẳng và đồng bộ ${res.createdTasks} kế hoạch sang Lịch phân bổ ngày ${targetDate.split('-').reverse().join('/')}.`
     );
   };
 
-  const totalPartsQtySum = flattenedRows.reduce((acc, r) => acc + r.totalPartQuantity, 0);
-  const fmtDim = (p: ProductionPart) =>
-    `${p.partLength || 0} × ${p.partWidth || 0} × ${p.partThickness || 0}`;
+  const totalOrderQtySum = flattenedRows.reduce((acc, r) => acc + r.node.orderQuantity, 0);
 
   return (
     <ModalShell
       open={open}
-      title="Giao việc"
-      subtitle="Chọn chi tiết hoặc cụm chi tiết, khai báo số lượng và phân bổ lên máy thực hiện"
+      title="Thêm giao việc"
+      subtitle="Chọn cụm chi tiết hoặc chi tiết riêng lẻ, khai báo số lượng, chọn máy thực hiện và ngày giao việc"
       onClose={onClose}
       size="xl"
       onSave={handleConfirm}
@@ -431,14 +356,15 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
       cancelLabel="Hủy"
       footerExtra={
         <span>
-          Tổng số chi tiết đã thêm:{' '}
-          <strong className="text-[#1B3A6B] tabular-nums">{flattenedRows.length}</strong> dòng
+          Đã thêm:{' '}
+          <strong className="text-[#1B3A6B] tabular-nums">{entries.length}</strong> hạng mục giao
+          việc ({flattenedRows.length} dòng chi tiết)
           {flattenedRows.length > 0 && (
             <>
               {' '}
-              • Tổng SL gia công:{' '}
+              • Tổng SL/đơn hàng:{' '}
               <strong className="text-[#3265B4] tabular-nums">
-                {totalPartsQtySum.toLocaleString('vi-VN')}
+                {totalOrderQtySum.toLocaleString('vi-VN')}
               </strong>
             </>
           )}
@@ -446,7 +372,7 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
       }
     >
       <div className="space-y-4">
-        {/* ==================== KHU VỰC 1: CHỌN CHI TIẾT ==================== */}
+        {/* ==================== KHU VỰC 1: DANH SÁCH CHI TIẾT ĐỂ LỰA CHỌN ==================== */}
         <div className="border border-[#C8DDF3] rounded-md overflow-hidden bg-[#F8FAFD]">
           <div
             onClick={() => setPickerExpanded((e) => !e)}
@@ -459,7 +385,7 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
                 <ChevronRight className="w-4 h-4 text-[#1B3A6B]" />
               )}
               <h3 className="text-[13.5px] font-bold text-[#1B3A6B]">
-                Chọn chi tiết từ danh mục
+                Danh sách chi tiết để lựa chọn
               </h3>
               <span className="text-[12px] text-slate-600 tabular-nums">
                 ({filteredPickerParts.length} chi tiết khả dụng
@@ -467,7 +393,7 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
               </span>
             </div>
             <span className="text-[12px] font-medium text-[#3265B4]">
-              {pickerExpanded ? 'Thu gọn' : 'Mở rộng để chọn thêm'}
+              {pickerExpanded ? 'Thu gọn' : 'Mở rộng danh sách chọn'}
             </span>
           </div>
 
@@ -513,13 +439,13 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
                 </div>
 
                 <div className="text-[12.5px] text-slate-600 tabular-nums">
-                  Tổng số chi tiết đang được chọn:{' '}
-                  <strong className="text-[#3265B4]">{pickedPartIds.size}</strong>
+                  Đang tích chọn:{' '}
+                  <strong className="text-[#3265B4]">{pickedPartIds.size}</strong> chi tiết
                 </div>
               </div>
 
-              {/* 10-Column Picker Table */}
-              <div className="border border-slate-200 rounded overflow-auto max-h-[250px]">
+              {/* Picker Table */}
+              <div className="border border-slate-200 rounded overflow-auto max-h-[245px]">
                 <table className="w-full border-collapse text-[12.5px]">
                   <thead className="sticky top-0 z-10">
                     <tr className="bg-[#3265B4] text-white text-left">
@@ -631,7 +557,7 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
                 </table>
               </div>
 
-              {/* Pagination + Add Action Row */}
+              {/* Pagination strictly below table + Thêm chi tiết button */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <div className="flex flex-wrap items-center gap-3 text-[12.5px] text-slate-600">
                   <span className="tabular-nums">
@@ -650,7 +576,7 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
                   </span>
 
                   <div className="flex items-center gap-1.5">
-                    <span>Số bản ghi/trang:</span>
+                    <span>Số dòng/trang:</span>
                     <select
                       value={pickerPageSize}
                       onChange={(e) => setPickerPageSize(Number(e.target.value))}
@@ -705,23 +631,28 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
                   className="inline-flex items-center gap-1.5 px-4 py-1.5 text-[13px] font-semibold text-white bg-[#3265B4] rounded hover:bg-[#275193] disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>Thêm ({pickedPartIds.size}) chi tiết</span>
+                  <span>Thêm chi tiết {pickedPartIds.size > 0 ? `(${pickedPartIds.size})` : ''}</span>
                 </button>
               </div>
             </div>
           )}
         </div>
 
-        {/* ==================== KHU VỰC 2: DANH SÁCH CHI TIẾT GIAO VIỆC ==================== */}
+        {/* ==================== KHU VỰC 2: DANH SÁCH CHI TIẾT ĐƯỢC CHỌN ĐỂ GIAO VIỆC ==================== */}
         <div className="bg-[#F4F7FB] border border-[#D8E3F0] rounded-md p-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-3">
-            <h3 className="text-[14px] font-bold text-[#1B3A6B]">
-              Danh sách chi tiết giao việc ({flattenedRows.length})
-            </h3>
+            <div>
+              <h3 className="text-[14px] font-bold text-[#1B3A6B]">
+                Danh sách chi tiết được chọn để giao việc ({flattenedRows.length})
+              </h3>
+              <p className="text-[12px] text-slate-500 mt-0.5">
+                Cụm chi tiết chỉ nhập Số lượng chi tiết và Số lượng/bộ tại dòng cha gốc; chi tiết riêng lẻ cho phép nhập trực tiếp; Số lượng/đơn hàng luôn tự động tính.
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => setPickerExpanded(true)}
-              className="inline-flex items-center gap-1 px-3 py-1 text-[12.5px] font-semibold text-[#3265B4] bg-white border border-[#3265B4]/50 rounded hover:bg-[#E6F0FA] transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-[12.5px] font-semibold text-[#3265B4] bg-white border border-[#3265B4]/50 rounded hover:bg-[#E6F0FA] transition-colors whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Thêm chi tiết</span>
@@ -732,13 +663,13 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
             <table className="w-full border-collapse text-[12.5px]">
               <thead className="sticky top-0 z-10">
                 <tr className="bg-[#3265B4] text-white text-left">
-                  <th className="px-2.5 py-2 border-b border-r border-[#275193] text-center w-[56px]">
+                  <th className="px-2.5 py-2 border-b border-r border-[#275193] text-center w-[58px]">
                     STT
                   </th>
-                  <th className="px-3 py-2 border-b border-r border-[#275193] whitespace-nowrap min-w-[155px]">
+                  <th className="px-3 py-2 border-b border-r border-[#275193] whitespace-nowrap min-w-[165px]">
                     Mã chi tiết
                   </th>
-                  <th className="px-3 py-2 border-b border-r border-[#275193] whitespace-nowrap min-w-[200px]">
+                  <th className="px-3 py-2 border-b border-r border-[#275193] whitespace-nowrap min-w-[210px]">
                     Tên chi tiết
                   </th>
                   <th className="px-3 py-2 border-b border-r border-[#275193] whitespace-nowrap">
@@ -748,21 +679,18 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
                     Vật liệu
                   </th>
                   <th className="px-3 py-2 border-b border-r border-[#275193] whitespace-nowrap">
-                    Kích thước (Dài × Rộng × Dày)
+                    Kích thước
                   </th>
-                  <th className="px-2.5 py-2 border-b border-r border-[#275193] text-right whitespace-nowrap">
-                    Khối lượng/CT (kg)
+                  <th className="px-2.5 py-2 border-b border-r border-[#275193] text-right whitespace-nowrap w-[124px]">
+                    Số lượng chi tiết
                   </th>
-                  <th className="px-2.5 py-2 border-b border-r border-[#275193] text-right whitespace-nowrap w-[110px]">
+                  <th className="px-2.5 py-2 border-b border-r border-[#275193] text-right whitespace-nowrap w-[112px]">
                     Số lượng/bộ
                   </th>
-                  <th className="px-2.5 py-2 border-b border-r border-[#275193] text-right whitespace-nowrap w-[125px]">
+                  <th className="px-2.5 py-2 border-b border-r border-[#275193] text-right whitespace-nowrap w-[128px]">
                     Số lượng/đơn hàng
                   </th>
-                  <th className="px-2.5 py-2 border-b border-r border-[#275193] text-right whitespace-nowrap">
-                    Số lượng/chi tiết
-                  </th>
-                  <th className="px-2.5 py-2 border-b border-[#275193] text-center whitespace-nowrap w-[76px]">
+                  <th className="px-2.5 py-2 border-b border-[#275193] text-center whitespace-nowrap w-[78px]">
                     Thao tác
                   </th>
                 </tr>
@@ -770,21 +698,37 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
               <tbody>
                 {flattenedRows.length === 0 ? (
                   <tr>
-                    <td colSpan={11} className="px-4 py-8 text-center text-slate-500">
-                      Chưa có chi tiết nào trong danh sách giao việc. Hãy tích chọn chi tiết ở khu vực phía trên và bấm{' '}
+                    <td colSpan={10} className="px-4 py-8 text-center text-slate-500">
+                      Chưa có chi tiết nào được chọn. Hãy tích chọn ở bảng phía trên và bấm{' '}
                       <strong className="text-[#3265B4]">Thêm chi tiết</strong>.
                     </td>
                   </tr>
                 ) : (
-                  flattenedRows.map(({ node, stt, totalPartQuantity }) => {
-                    const isChild = node.level > 0;
-                    const isAssembly = node.children.length > 0;
+                  flattenedRows.map(({ entryUid, entryType, node, stt }) => {
+                    const isRoot = node.level === 0;
+                    const isAssemblyEntry = entryType === 'assembly';
+                    const isParentAssembly = isAssemblyEntry && isRoot;
+                    const isChildInAssembly = isAssemblyEntry && !isRoot;
+
+                    // Root assembly & standalone single part (level === 0) edit BOTH Số lượng chi tiết & Số lượng/bộ.
+                    // BOM child rows (level > 0) are plain text ONLY and inherit/compute from parent.
+                    const canEditQuantity = isRoot;
+                    const canEditPerSet = isRoot;
+                    const canDeleteRow = isRoot;
+
+                    const invalidQty = canEditQuantity && node.quantity < 1;
+                    const invalidPerSet = canEditPerSet && node.quantityPerSet < 1;
+
+                    const rowBg = isParentAssembly
+                      ? 'bg-[#EAF2FC]'
+                      : isChildInAssembly && node.isAssembly
+                        ? 'bg-[#F5F9FF]'
+                        : 'bg-white';
+
                     return (
                       <tr
-                        key={node.uid}
-                        className={`border-b border-slate-200 ${
-                          isAssembly && node.level === 0 ? 'bg-[#F8FAFD]' : 'bg-white'
-                        } hover:bg-[#F2F6FC]`}
+                        key={node.id}
+                        className={`border-b border-slate-200 ${rowBg} hover:bg-[#F1F6FC] transition-colors`}
                       >
                         <td className="px-2.5 py-2 border-r border-slate-200 text-center tabular-nums text-slate-600">
                           {stt}
@@ -792,16 +736,16 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
                         <td className="px-3 py-2 border-r border-slate-200 font-mono-code whitespace-nowrap">
                           <span
                             className={
-                              isAssembly
+                              isRoot
                                 ? 'font-bold text-[#1B3A6B]'
-                                : isChild
-                                  ? 'font-medium text-slate-700'
-                                  : 'font-semibold text-[#1B3A6B]'
+                                : node.isAssembly
+                                  ? 'font-semibold text-[#1B3A6B]'
+                                  : 'font-medium text-slate-700'
                             }
-                            style={{ paddingLeft: `${node.level * 16}px` }}
+                            style={{ paddingLeft: `${node.level * 18}px` }}
                           >
-                            {isChild ? '↳ ' : ''}
-                            {node.part.partCode}
+                            {!isRoot ? '↳ ' : ''}
+                            {node.partCode}
                           </span>
                         </td>
                         <td className="px-3 py-2 border-r border-slate-200 text-slate-800">
@@ -809,62 +753,101 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
                             className="flex items-center justify-between gap-2"
                             style={{ paddingLeft: `${node.level * 12}px` }}
                           >
-                            <span className={isAssembly ? 'font-semibold text-slate-900' : ''}>
-                              {node.part.partName}
+                            <span className={isRoot ? 'font-semibold text-slate-900' : ''}>
+                              {node.partName}
                             </span>
-                            {isAssembly && (
-                              <span className="shrink-0 text-[10.5px] font-medium px-1.5 py-0.5 rounded bg-[#E6F0FA] text-[#1B3A6B] border border-[#C8DDF3]">
-                                Cụm
+                            {isParentAssembly && (
+                              <span className="shrink-0 text-[10.5px] font-medium px-1.5 py-0.5 rounded bg-white text-[#1B3A6B] border border-[#B8D1EE]">
+                                Cụm gốc
                               </span>
                             )}
                           </div>
                         </td>
                         <td className="px-3 py-2 border-r border-slate-200 whitespace-nowrap text-slate-700">
-                          {stageMap.get(node.part.primaryProcessStageId) || '—'}
+                          {node.processStageName}
                         </td>
                         <td className="px-3 py-2 border-r border-slate-200 whitespace-nowrap text-slate-700">
-                          {node.part.materialCode}
+                          {node.materialCode}
                         </td>
                         <td className="px-3 py-2 border-r border-slate-200 whitespace-nowrap tabular-nums text-slate-700">
-                          {fmtDim(node.part)}
+                          {node.dimensions}
                         </td>
-                        <td className="px-2.5 py-2 border-r border-slate-200 text-right tabular-nums text-slate-700">
-                          {node.part.unitWeightKg.toFixed(2)}
+
+                        {/* Số lượng chi tiết */}
+                        <td className="px-2.5 py-1.5 border-r border-slate-200 text-right tabular-nums">
+                          {canEditQuantity ? (
+                            <input
+                              type="number"
+                              min={1}
+                              step={1}
+                              onKeyDown={blockNonIntegerKeys}
+                              value={node.quantity > 0 ? node.quantity : ''}
+                              onChange={(e) =>
+                                handleRootQuantityChange(entryUid, e.target.value)
+                              }
+                              className={`w-[98px] h-7 px-2 text-right text-[12.5px] font-semibold tabular-nums text-slate-900 bg-white border rounded focus:outline-none ${
+                                invalidQty
+                                  ? 'border-red-500 focus:border-red-600'
+                                  : 'border-[#95B6E2] focus:border-[#3265B4]'
+                              }`}
+                              aria-label={`Số lượng chi tiết cho ${node.partCode}`}
+                            />
+                          ) : (
+                            <span className="text-slate-700 font-medium">
+                              {node.quantity.toLocaleString('vi-VN')}
+                            </span>
+                          )}
                         </td>
-                        <td className="px-2 py-1.5 border-r border-slate-200 text-right">
-                          <input
-                            type="number"
-                            min={1}
-                            step={1}
-                            value={node.quantityPerSet || ''}
-                            onChange={(e) => handleChangePerSet(node.uid, e.target.value)}
-                            className="w-[82px] h-7 px-2 text-right text-[12.5px] font-medium tabular-nums bg-white border border-slate-300 rounded focus:outline-none focus:border-[#3265B4]"
-                            aria-label={`Số lượng/bộ cho ${node.part.partCode}`}
-                          />
+
+                        {/* Số lượng/bộ */}
+                        <td className="px-2.5 py-1.5 border-r border-slate-200 text-right tabular-nums">
+                          {canEditPerSet ? (
+                            <input
+                              type="number"
+                              min={1}
+                              step={1}
+                              onKeyDown={blockNonIntegerKeys}
+                              value={node.quantityPerSet > 0 ? node.quantityPerSet : ''}
+                              onChange={(e) =>
+                                handleRootQuantityPerSetChange(entryUid, e.target.value)
+                              }
+                              className={`w-[86px] h-7 px-2 text-right text-[12.5px] font-semibold tabular-nums text-slate-900 bg-white border rounded focus:outline-none ${
+                                invalidPerSet
+                                  ? 'border-red-500 focus:border-red-600'
+                                  : 'border-[#95B6E2] focus:border-[#3265B4]'
+                              }`}
+                              aria-label={`Số lượng/bộ cho ${node.partCode}`}
+                            />
+                          ) : (
+                            <span className="text-slate-700 font-medium">
+                              {node.quantityPerSet.toLocaleString('vi-VN')}
+                            </span>
+                          )}
                         </td>
-                        <td className="px-2 py-1.5 border-r border-slate-200 text-right">
-                          <input
-                            type="number"
-                            min={1}
-                            step={1}
-                            value={node.orderQuantity || ''}
-                            onChange={(e) => handleChangeOrderQty(node.uid, e.target.value)}
-                            className="w-[96px] h-7 px-2 text-right text-[12.5px] font-medium tabular-nums bg-white border border-slate-300 rounded focus:outline-none focus:border-[#3265B4]"
-                            aria-label={`Số lượng/đơn hàng cho ${node.part.partCode}`}
-                          />
+
+                        {/* Số lượng/đơn hàng (luôn tự động tính = Số lượng chi tiết × Số lượng/bộ, hiển thị text đậm xanh dương) */}
+                        <td className="px-2.5 py-2 border-r border-slate-200 text-right tabular-nums font-bold text-[#3265B4]">
+                          {node.orderQuantity.toLocaleString('vi-VN')}
                         </td>
-                        <td className="px-2.5 py-2 border-r border-slate-200 text-right tabular-nums font-bold text-[#1B3A6B]">
-                          {totalPartQuantity.toLocaleString('vi-VN')}
-                        </td>
+
+                        {/* Thao tác */}
                         <td className="px-2 py-1.5 text-center">
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveRow(node.uid)}
-                            className="p-1 text-slate-500 hover:text-red-600 rounded hover:bg-red-50"
-                            title="Xóa chi tiết khỏi danh sách giao việc"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {canDeleteRow ? (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveEntry(entryUid)}
+                              className="p-1 text-slate-500 hover:text-red-600 rounded hover:bg-red-50"
+                              title={
+                                isParentAssembly
+                                  ? 'Xóa cụm chi tiết khỏi danh sách giao việc'
+                                  : 'Xóa chi tiết khỏi danh sách giao việc'
+                              }
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          ) : (
+                            <span className="text-slate-300 text-[11px]">—</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -875,101 +858,33 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
           </div>
         </div>
 
-        {/* ==================== KHU VỰC 3: THÔNG TIN MÁY & NGÀY GIAO VIỆC ==================== */}
+        {/* ==================== KHU VỰC 3: MÁY THỰC HIỆN & NGÀY GIAO VIỆC ==================== */}
         <div className="bg-[#F4F7FB] border border-[#D8E3F0] rounded-md p-4">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
-            {/* Máy thực hiện (*) */}
-            <div className="md:col-span-8 relative">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+            <div className="md:col-span-5">
               <label className="block text-[12.5px] font-semibold text-slate-700 mb-1">
                 Máy thực hiện <span className="text-red-600">*</span>
               </label>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={machineQuery}
-                  onFocus={() => setMachineDropdownOpen(true)}
-                  onChange={(e) => {
-                    setMachineQuery(e.target.value);
-                    setMachineDropdownOpen(true);
-                    if (!e.target.value.trim()) setSelectedMachineId('');
-                  }}
-                  placeholder="Tìm và chọn máy thực hiện..."
-                  className="erp-input pr-8"
-                />
-                <button
-                  type="button"
-                  onClick={() => setMachineDropdownOpen((o) => !o)}
-                  className="absolute right-0 top-0 bottom-0 px-2.5 text-slate-500 hover:text-slate-800"
-                  aria-label="Mở danh sách máy"
-                >
-                  <ChevronDown className="w-4 h-4" />
-                </button>
-              </div>
-
-              {machineDropdownOpen && (
-                <div className="absolute left-0 right-0 mt-1 z-30 bg-white border border-slate-300 rounded shadow-lg max-h-[210px] overflow-y-auto">
-                  {filteredMachines.length === 0 ? (
-                    <div className="px-3 py-2.5 text-[12.5px] text-slate-500">
-                      Không tìm thấy máy phù hợp.
-                    </div>
-                  ) : (
-                    filteredMachines.map((m) => {
-                      const active = m.id === selectedMachineId;
-                      const compat = evaluateMachineCompatibility(m.id);
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedMachineId(m.id);
-                            setMachineQuery(`${m.machineCode} – ${m.machineName}`);
-                            setMachineDropdownOpen(false);
-                          }}
-                          className={`w-full px-3 py-2 text-left text-[12.5px] flex items-center justify-between gap-2 border-b border-slate-100 last:border-b-0 hover:bg-[#EEF4FC] ${
-                            active ? 'bg-[#E6F0FA] font-semibold text-[#1B3A6B]' : 'text-slate-700'
-                          }`}
-                        >
-                          <div className="truncate">
-                            <span className="font-mono-code font-semibold">{m.machineCode}</span> –{' '}
-                            <span>{m.machineName}</span>
-                            <span className="ml-2 text-[11.5px] text-slate-500">
-                              ({stageMap.get(m.processStageId) || 'Khác'}
-                              {m.tonnage > 0 ? ` • ${m.tonnage}T` : ''})
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            {flattenedRows.length > 0 && (
-                              <span
-                                className={`text-[11px] font-medium ${
-                                  compat.compatible ? 'text-emerald-700' : 'text-amber-700'
-                                }`}
-                              >
-                                {compat.compatible ? 'Tương thích' : 'Không phù hợp'}
-                              </span>
-                            )}
-                            {active && <Check className="w-4 h-4 text-[#3265B4]" />}
-                          </div>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              )}
-
-              {selectedMachine && machineCheck.compatible && (
-                <p className="mt-1.5 text-[12px] text-emerald-700 font-medium">
-                  Máy {selectedMachine.machineCode} ({stageMap.get(selectedMachine.processStageId)}) tương thích với danh sách công việc đã chọn.
-                </p>
-              )}
-              {selectedMachineId && !machineCheck.compatible && (
-                <p className="mt-1.5 text-[12px] text-red-700 font-medium">
-                  {machineCheck.reason}
-                </p>
-              )}
+              <select
+                value={selectedMachineId}
+                onChange={(e) => setSelectedMachineId(e.target.value)}
+                className="erp-select"
+                aria-label="Chọn máy thực hiện"
+              >
+                <option value="">-- Chọn máy thực hiện --</option>
+                {db.machines.map((m) => {
+                  const stageName = stageMap.get(m.processStageId) || 'Khác';
+                  return (
+                    <option key={m.id} value={m.id}>
+                      {m.machineCode} – {m.machineName} ({stageName}
+                      {m.tonnage > 0 ? ` · ${m.tonnage}T` : ''})
+                    </option>
+                  );
+                })}
+              </select>
             </div>
 
-            {/* Ngày giao việc (*) */}
-            <div className="md:col-span-4">
+            <div className="md:col-span-3">
               <label className="block text-[12.5px] font-semibold text-slate-700 mb-1">
                 Ngày giao việc <span className="text-red-600">*</span>
               </label>
@@ -980,11 +895,17 @@ export const JobAssignmentModal: React.FC<JobAssignmentModalProps> = ({ open, on
                 className="erp-input"
               />
             </div>
+
+            <div className="md:col-span-4 text-[12px] text-slate-600 leading-relaxed">
+              Sau khi xác nhận, các chi tiết cần gia công sẽ được tạo thành dòng công việc độc lập trên bảng{' '}
+              <strong className="text-[#1B3A6B]">Quản lý giao việc</strong> và đồng bộ sang{' '}
+              <strong className="text-[#1B3A6B]">Lịch phân bổ</strong>.
+            </div>
           </div>
 
-          {!allQuantitiesValid && flattenedRows.length > 0 && (
+          {!allQuantitiesValid && entries.length > 0 && (
             <div className="mt-2.5 text-[12px] text-red-700 font-medium">
-              Số lượng/bộ và Số lượng/đơn hàng phải lớn hơn 0 cho tất cả các dòng.
+              Số lượng chi tiết và Số lượng/bộ phải là số nguyên dương (lớn hơn hoặc bằng 1).
             </div>
           )}
         </div>

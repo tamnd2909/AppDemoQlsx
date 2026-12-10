@@ -11,12 +11,15 @@ import { MasterMoldPage } from './components/master/MasterMoldPage';
 import { MasterPartPage } from './components/master/MasterPartPage';
 import { MasterStagePage } from './components/master/MasterStagePage';
 import { OperationGroupPage } from './components/master/OperationGroupPage';
+import { JobAssignmentPage } from './components/job-assignment/JobAssignmentPage';
 import { MachineSchedulePage } from './components/schedule/MachineSchedulePage';
 
 const ActiveWorkspace: React.FC = () => {
   const { activeMenu } = useQtsx();
 
   switch (activeMenu) {
+    case 'giao-viec':
+      return <JobAssignmentPage />;
     case 'lich-phan-bo':
       return <MachineSchedulePage />;
     case 'may':
@@ -30,7 +33,7 @@ const ActiveWorkspace: React.FC = () => {
     case 'nhom-gia-cong':
       return <OperationGroupPage />;
     default:
-      return <MasterPartPage />;
+      return <JobAssignmentPage />;
   }
 };
 

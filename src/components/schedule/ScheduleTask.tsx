@@ -105,12 +105,12 @@ export const ScheduleTask: React.FC<ScheduleTaskProps> = ({
           </div>
         )}
 
-        {/* 2. Gia công (Light Blue) */}
+        {/* 2. Gia công (Light Blue, segmented when merged) */}
         {machiningSliceMin > 0 && (
           <div
             onMouseEnter={() => setHoveredPart('machining')}
             style={{ width: `${machW}px` }}
-            className={`h-full relative flex flex-col justify-center px-1.5 shrink-0 overflow-hidden transition-colors ${
+            className={`h-full relative flex shrink-0 overflow-hidden transition-colors ${
               task.status === 'Đã hoàn thành'
                 ? 'bg-[#E2EDF8] hover:bg-[#D2E3F5] text-slate-700'
                 : task.status === 'Đang thực hiện'
@@ -118,57 +118,77 @@ export const ScheduleTask: React.FC<ScheduleTaskProps> = ({
                   : 'bg-[#DCEBFB] hover:bg-[#C9E0F8] text-[#1B3A6B]'
             }`}
           >
-            {/* Sub-markers inside machining block if merged */}
-            {task.isMerged && task.mergedSources && task.mergedSources.length > 1 && (
-              <div className="absolute inset-0 pointer-events-none flex">
+            {task.isMerged && task.mergedSources && task.mergedSources.length > 1 ? (
+              <div className="w-full h-full flex">
                 {task.mergedSources.map((src, idx) => (
                   <div
                     key={src.id}
-                    style={{ flexGrow: src.machiningMinutes }}
-                    className={
+                    style={{ flexGrow: Math.max(1, src.machiningMinutes) }}
+                    className={`h-full flex flex-col justify-center px-1.5 min-w-0 overflow-hidden ${
                       idx < task.mergedSources!.length - 1
-                        ? 'border-r border-dashed border-[#3265B4]/45 h-full'
-                        : 'h-full'
-                    }
-                  />
+                        ? 'border-r border-[#3265B4]/50'
+                        : ''
+                    } ${idx % 2 === 1 ? 'bg-[#CEE3FA]' : ''}`}
+                  >
+                    <div className="flex items-center gap-1 min-w-0">
+                      {idx === 0 && continuesFromPrevDay && (
+                        <span className="text-[10px] font-bold text-[#3265B4] shrink-0">←</span>
+                      )}
+                      {idx === 0 && (
+                        <span className="text-[9.5px] font-bold px-1 rounded bg-[#3265B4] text-white shrink-0">
+                          Gộp
+                        </span>
+                      )}
+                      <span className="font-mono-code text-[11px] font-bold truncate">
+                        {src.partCode}
+                      </span>
+                    </div>
+                    {!compact && (
+                      <div className="text-[10px] leading-tight text-slate-700 truncate tabular-nums">
+                        SL: {src.quantity.toLocaleString('vi-VN')} • {src.machiningMinutes}p
+                      </div>
+                    )}
+                  </div>
                 ))}
               </div>
-            )}
+            ) : (
+              <div className="w-full h-full flex flex-col justify-center px-1.5 min-w-0">
+                <div className="relative z-10 flex items-center justify-between gap-1 min-w-0">
+                  <div className="flex items-center gap-1 min-w-0">
+                    {continuesFromPrevDay && (
+                      <span className="text-[10px] font-bold text-[#3265B4] shrink-0">←</span>
+                    )}
+                    {task.isMerged && (
+                      <span className="text-[10px] font-bold px-1 rounded bg-[#3265B4] text-white shrink-0">
+                        Gộp
+                      </span>
+                    )}
+                    {(task.groupType === 1 || task.groupType === 2) && (
+                      <span className="text-[10px] font-bold px-1 rounded bg-indigo-600 text-white shrink-0">
+                        {task.groupType === 1 ? '2L' : 'NL'}
+                      </span>
+                    )}
+                    <span className="font-mono-code text-[11.5px] font-bold truncate">
+                      {task.partCode}
+                    </span>
+                    {!compact && machW >= 165 && (
+                      <span className="text-[11px] font-medium truncate opacity-85">
+                        – {task.partName}
+                      </span>
+                    )}
+                  </div>
+                  {continuesToNextDay && (
+                    <span className="text-[10px] font-bold text-[#3265B4] shrink-0">→</span>
+                  )}
+                </div>
 
-            <div className="relative z-10 flex items-center justify-between gap-1 min-w-0">
-              <div className="flex items-center gap-1 min-w-0">
-                {continuesFromPrevDay && (
-                  <span className="text-[10px] font-bold text-[#3265B4] shrink-0">←</span>
+                {!compact && machW >= 65 && (
+                  <div className="relative z-10 flex items-center gap-1.5 text-[10.5px] leading-tight text-slate-700 truncate mt-0.5 tabular-nums">
+                    <span className="font-semibold">SL: {task.quantity.toLocaleString('vi-VN')}</span>
+                    {machW >= 115 && <span className="truncate">• {task.moldCode}</span>}
+                    {machW >= 200 && <span className="truncate opacity-80">• {task.stepName}</span>}
+                  </div>
                 )}
-                {task.isMerged && (
-                  <span className="text-[10px] font-bold px-1 rounded bg-[#3265B4] text-white shrink-0">
-                    Gộp
-                  </span>
-                )}
-                {(task.groupType === 1 || task.groupType === 2) && (
-                  <span className="text-[10px] font-bold px-1 rounded bg-indigo-600 text-white shrink-0">
-                    {task.groupType === 1 ? '2L' : 'NL'}
-                  </span>
-                )}
-                <span className="font-mono-code text-[11.5px] font-bold truncate">
-                  {task.partCode}
-                </span>
-                {!compact && machW >= 165 && (
-                  <span className="text-[11px] font-medium truncate opacity-85">
-                    – {task.partName}
-                  </span>
-                )}
-              </div>
-              {continuesToNextDay && (
-                <span className="text-[10px] font-bold text-[#3265B4] shrink-0">→</span>
-              )}
-            </div>
-
-            {!compact && machW >= 65 && (
-              <div className="relative z-10 flex items-center gap-1.5 text-[10.5px] leading-tight text-slate-700 truncate mt-0.5 tabular-nums">
-                <span className="font-semibold">SL: {task.quantity.toLocaleString('vi-VN')}</span>
-                {machW >= 115 && <span className="truncate">• {task.moldCode}</span>}
-                {machW >= 200 && <span className="truncate opacity-80">• {task.stepName}</span>}
               </div>
             )}
           </div>
@@ -193,7 +213,7 @@ export const ScheduleTask: React.FC<ScheduleTaskProps> = ({
       {/* Crisp Hover Tooltip */}
       {hoveredPart && (
         <div
-          className="hidden group-hover:block absolute left-0 bottom-full mb-1.5 z-50 w-[290px] bg-slate-900 text-white rounded p-2.5 shadow-xl pointer-events-none text-[11.5px] leading-snug"
+          className="hidden group-hover:block absolute left-0 bottom-full mb-1.5 z-50 w-[305px] bg-slate-900 text-white rounded p-2.5 shadow-xl pointer-events-none text-[11.5px] leading-snug"
         >
           <div className="flex items-center justify-between gap-2 pb-1 mb-1 border-b border-slate-700">
             <span className="font-mono-code font-bold text-sky-300">
@@ -210,6 +230,15 @@ export const ScheduleTask: React.FC<ScheduleTaskProps> = ({
               {task.quantity.toLocaleString('vi-VN')}
             </strong>
           </div>
+          {task.isMerged && task.mergedSources && task.mergedSources.length > 1 && (
+            <div className="space-y-0.5 text-[10.5px] text-sky-200 border-t border-slate-700 pt-1 mb-1">
+              {task.mergedSources.map((src) => (
+                <div key={src.id} className="truncate">
+                  ▸ {src.partCode} ({src.stepName}): SL {src.quantity.toLocaleString('vi-VN')} – {src.machiningMinutes}p
+                </div>
+              ))}
+            </div>
+          )}
           <div className="space-y-0.5 text-[11px] tabular-nums border-t border-slate-700 pt-1">
             <div className={hoveredPart === 'setup' ? 'text-amber-300 font-semibold' : 'text-slate-300'}>
               • Lên khuôn: {setupStartStr} – {setupEndStr} ({task.setupMinutes} phút)

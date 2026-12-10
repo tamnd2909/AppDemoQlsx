@@ -9,6 +9,8 @@ import {
   MoldOperationGroup,
   ScheduleTask,
   FlattenedTreeRow,
+  JobAssignmentNode,
+  JobAssignmentRecord,
 } from '../types/qtsx';
 import { createInitialSimulationDb } from '../data/seedData';
 import {
@@ -61,7 +63,7 @@ interface QtsxContextValue {
   // Quantity update in Job Assignment table
   updatePartOrderQuantity: (partId: string, orderQuantity: number) => void;
 
-  // Job Assignment confirmation -> creates ScheduleTasks & updates status
+  // Job Assignment confirmation -> creates JobAssignmentRecords + ScheduleTasks & updates status
   assignJobsToMachine: (
     scopeRows: FlattenedTreeRow[],
     machineId: string,
@@ -69,13 +71,21 @@ interface QtsxContextValue {
     preferredStartTime: string
   ) => { createdCount: number; firstTaskStart: string };
 
+  createJobAssignments: (
+    entries: { assignmentType: 'assembly' | 'single'; rootNode: JobAssignmentNode }[],
+    machineId: string,
+    assignedDate: string
+  ) => { createdAssignments: number; createdTasks: number; firstTaskStart: string };
+
+  deleteJobAssignment: (assignmentId: string) => { ok: boolean; error?: string };
+
   // Schedule Task CRUD & Merge & Optimization
   updateScheduleTask: (
     taskId: string,
     updates: { machineId: string; startTime: string; setupMinutes: number; teardownMinutes: number }
   ) => { ok: boolean; error?: string };
   deleteScheduleTask: (taskId: string) => { ok: boolean; error?: string };
-  mergeScheduleTasks: (taskIds: string[]) => { ok: boolean; error?: string };
+  mergeScheduleTasks: (taskIds: string[], targetMachineId?: string) => { ok: boolean; error?: string };
   applyOptimizationTasks: (newTasks: ScheduleTask[], description: string) => void;
 
   // Master Data CRUD
@@ -97,6 +107,114 @@ interface QtsxContextValue {
 
 const QtsxContext = createContext<QtsxContextValue | null>(null);
 
+interface LegacyJobAssignmentRecord {
+  id: string;
+  assignmentCode: string;
+  assignmentType: 'assembly' | 'single';
+  machineId?: string;
+  assignedDate: string;
+  status: JobAssignmentRecord['status'];
+  rootNode?: JobAssignmentNode & { totalPartQuantity?: number };
+  linkedTaskIds: string[];
+  partId?: string;
+}
+
+function normalizeLegacyNode(rawNode: JobAssignmentNode & { totalPartQuantity?: number }): JobAssignmentNode {
+  const hasNewSchema = typeof rawNode.quantity === 'number';
+  const quantity = hasNewSchema ? rawNode.quantity : (rawNode.orderQuantity ?? 1);
+  const quantityPerSet = rawNode.quantityPerSet ?? 1;
+  const orderQuantity = hasNewSchema
+    ? rawNode.orderQuantity
+    : (rawNode.totalPartQuantity ?? quantity * quantityPerSet);
+
+  return {
+    ...rawNode,
+    quantity,
+    quantityPerSet,
+    orderQuantity,
+    children: Array.isArray(rawNode.children)
+      ? rawNode.children.map((ch) => normalizeLegacyNode(ch))
+      : [],
+  };
+}
+
+function migrateJobAssignments(
+  rawList: (JobAssignmentRecord | LegacyJobAssignmentRecord)[],
+  parts: ProductionPart[],
+  machines: Machine[],
+  tasks: ScheduleTask[]
+): JobAssignmentRecord[] {
+  const flatResult: JobAssignmentRecord[] = [];
+  let seq = 1;
+
+  for (const item of rawList) {
+    const asFlat = item as JobAssignmentRecord;
+    if (asFlat.partId && asFlat.partCode) {
+      flatResult.push({
+        ...asFlat,
+        machineId: asFlat.machineId || machines[0]?.id || '',
+      });
+      seq += 1;
+      continue;
+    }
+
+    const legacy = item as LegacyJobAssignmentRecord;
+    if (!legacy.rootNode) continue;
+
+    const root = normalizeLegacyNode(legacy.rootNode);
+    const allNodes: JobAssignmentNode[] = [];
+    const walk = (n: JobAssignmentNode) => {
+      allNodes.push(n);
+      n.children.forEach(walk);
+    };
+    walk(root);
+
+    const manufacturable = allNodes.filter((n) => {
+      if (n.children.length === 0) return true;
+      const p = parts.find((x) => x.id === n.partId);
+      if (!p) return false;
+      return p.processes.some(
+        (pr) => pr.steps.length > 0 && machines.some((m) => m.processStageId === pr.processStageId)
+      );
+    });
+    const finalNodes = manufacturable.length > 0 ? manufacturable : [root];
+
+    finalNodes.forEach((node, idx) => {
+      const matchedTask = tasks.find(
+        (t) => legacy.linkedTaskIds.includes(t.id) && t.partId === node.partId
+      );
+      flatResult.push({
+        id: `${legacy.id}_flat_${idx + 1}`,
+        assignmentCode: `GV-2612-${String(seq).padStart(3, '0')}`,
+        batchId: legacy.id,
+        batchCode: legacy.assignmentCode,
+        assignmentType: legacy.assignmentType,
+        sourceAssemblyPartId: legacy.assignmentType === 'assembly' ? root.partId : undefined,
+        sourceAssemblyCode: legacy.assignmentType === 'assembly' ? root.partCode : undefined,
+        sourceAssemblyName: legacy.assignmentType === 'assembly' ? root.partName : undefined,
+        partId: node.partId,
+        partCode: node.partCode,
+        partName: node.partName,
+        processStageId: node.processStageId,
+        processStageName: node.processStageName,
+        materialCode: node.materialCode,
+        materialName: node.materialName,
+        dimensions: node.dimensions,
+        quantity: node.quantity,
+        quantityPerSet: node.quantityPerSet,
+        orderQuantity: node.orderQuantity,
+        machineId: matchedTask?.machineId || legacy.machineId || machines[0]?.id || '',
+        assignedDate: legacy.assignedDate,
+        status: matchedTask?.status || legacy.status,
+        linkedTaskIds: matchedTask ? [matchedTask.id] : [],
+      });
+      seq += 1;
+    });
+  }
+
+  return flatResult;
+}
+
 function loadInitialDb(): QtsxSimulationDb {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -108,6 +226,16 @@ function loadInitialDb(): QtsxSimulationDb {
         Array.isArray(parsed.scheduleTasks) &&
         Array.isArray(parsed.operationGroups)
       ) {
+        if (!Array.isArray(parsed.jobAssignments)) {
+          parsed.jobAssignments = createInitialSimulationDb().jobAssignments;
+        } else {
+          parsed.jobAssignments = migrateJobAssignments(
+            parsed.jobAssignments as unknown as (JobAssignmentRecord | LegacyJobAssignmentRecord)[],
+            parsed.parts,
+            parsed.machines || [],
+            parsed.scheduleTasks
+          );
+        }
         return parsed;
       }
     }
@@ -119,7 +247,7 @@ function loadInitialDb(): QtsxSimulationDb {
 
 export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [db, setDb] = useState<QtsxSimulationDb>(loadInitialDb);
-  const [activeMenu, setActiveMenu] = useState<MenuKey>('chi-tiet');
+  const [activeMenu, setActiveMenu] = useState<MenuKey>('giao-viec');
   const [selectedScheduleDate, setSelectedScheduleDate] = useState<string>(TODAY_STR);
   const [scheduleHistory, setScheduleHistory] = useState<ScheduleTask[][]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -302,6 +430,227 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [db.scheduleTasks, db.machines, db.operationGroups, db.molds]
   );
 
+  const createJobAssignments = useCallback(
+    (
+      entries: { assignmentType: 'assembly' | 'single'; rootNode: JobAssignmentNode }[],
+      machineId: string,
+      assignedDate: string
+    ) => {
+      const existingTasks = [...db.scheduleTasks];
+      const newTasks: ScheduleTask[] = [];
+      const newAssignments: JobAssignmentRecord[] = [];
+      const assignedPartIds = new Set<string>();
+      const startEpochBase = toEpochMinutes(`${assignedDate}T07:30`);
+      const selectedMachine = db.machines.find((m) => m.id === machineId) || db.machines[0];
+      const targetMachineId = selectedMachine?.id || machineId;
+
+      let taskSeq = existingTasks.length + 1;
+      let assignSeq = db.jobAssignments.length + 1;
+      const existingBatchCount = new Set(
+        db.jobAssignments.map((j) => j.batchId || j.id)
+      ).size;
+      const batchId = `batch_${Date.now()}`;
+      const batchCode = `DOT-2612-${String(existingBatchCount + 1).padStart(3, '0')}`;
+
+      const flattenNodes = (node: JobAssignmentNode): JobAssignmentNode[] => {
+        const list: JobAssignmentNode[] = [node];
+        node.children.forEach((ch) => list.push(...flattenNodes(ch)));
+        return list;
+      };
+
+      for (const entry of entries) {
+        const allNodes = flattenNodes(entry.rootNode);
+
+        // Include leaf parts + assemblies that have their own machine-supported process steps.
+        // Pure grouping/assembly-only nodes without a machining process are excluded.
+        const manufacturableNodes = allNodes.filter((n) => {
+          const p = db.parts.find((x) => x.id === n.partId);
+          if (!p) return false;
+          if (n.children.length === 0) return true;
+          return p.processes.some(
+            (pr) =>
+              pr.steps.length > 0 &&
+              db.machines.some((m) => m.processStageId === pr.processStageId)
+          );
+        });
+
+        const leafFallback = allNodes.filter((n) => n.children.length === 0);
+        const finalNodes =
+          manufacturableNodes.length > 0
+            ? manufacturableNodes
+            : leafFallback.length > 0
+              ? leafFallback
+              : [entry.rootNode];
+
+        for (const node of finalNodes) {
+          const part = db.parts.find((p) => p.id === node.partId);
+          if (!part) continue;
+          assignedPartIds.add(part.id);
+
+          const matchingProc = selectedMachine
+            ? part.processes.find((pr) => pr.processStageId === selectedMachine.processStageId)
+            : undefined;
+          const primaryProc =
+            matchingProc ||
+            part.processes.find((pr) => pr.processStageId === part.primaryProcessStageId) ||
+            part.processes[0];
+          const firstStep = primaryProc?.steps[0];
+          const opGroup = firstStep
+            ? db.operationGroups.find(
+                (og) => og.isActive && og.processStepIds.includes(firstStep.id)
+              )
+            : undefined;
+          const mold = opGroup ? db.molds.find((m) => m.id === opGroup.moldId) : undefined;
+
+          const hasCompleteTimingData = Boolean(
+            firstStep && opGroup && mold && opGroup.cycleTimeSec > 0
+          );
+
+          let setupMin = 0;
+          let teardownMin = 0;
+          let machiningMin = 0;
+          let status: ScheduleTask['status'] = 'Chờ phân bổ';
+          let note: string | undefined =
+            'Chưa đủ dữ liệu bước gia công, khuôn và chu kỳ — Chờ phân bổ';
+
+          if (hasCompleteTimingData && opGroup && mold) {
+            setupMin = mold.setupMinutes;
+            teardownMin = mold.teardownMinutes;
+            const outputPerCycle =
+              opGroup.cavityOutputs?.[firstStep!.id] ||
+              (opGroup.groupType === 2 ? 4 : opGroup.groupType === 1 ? 2 : 1);
+            const cyclesNeeded = Math.ceil(node.orderQuantity / Math.max(1, outputPerCycle));
+            machiningMin = Math.max(5, Math.round((cyclesNeeded * opGroup.cycleTimeSec) / 60));
+            status = 'Chưa thực hiện';
+            note = undefined;
+          }
+
+          const totalDuration = setupMin + machiningMin + teardownMin;
+          const combinedTasks = [...existingTasks, ...newTasks];
+          const slotEpoch = findNextFreeSlot(
+            targetMachineId,
+            startEpochBase,
+            Math.max(15, totalDuration),
+            combinedTasks
+          );
+
+          const taskId = `sch_${Date.now()}_${taskSeq}`;
+          const planCode = `KH-2612-${String(taskSeq).padStart(3, '0')}`;
+          taskSeq += 1;
+
+          const resolvedStageId = primaryProc?.processStageId || part.primaryProcessStageId;
+          const resolvedStageName = primaryProc?.processStageName || node.processStageName || 'Chưa xác định';
+
+          newTasks.push({
+            id: taskId,
+            planCode,
+            machineId: targetMachineId,
+            partId: part.id,
+            partCode: part.partCode,
+            partName: part.partName,
+            processStageId: resolvedStageId,
+            processStageName: resolvedStageName,
+            stepId: firstStep?.id || '',
+            stepName: firstStep
+              ? `Bước ${firstStep.stepNo}: ${firstStep.stepName}`
+              : 'Chưa khai báo bước gia công',
+            moldId: mold?.id || null,
+            moldCode: mold ? mold.moldCode : 'Chưa gắn khuôn',
+            operationGroupId: opGroup?.id,
+            groupType: opGroup?.groupType ?? 0,
+            quantity: node.orderQuantity,
+            startTime: fromEpochMinutes(slotEpoch),
+            setupMinutes: setupMin,
+            machiningMinutes: machiningMin,
+            teardownMinutes: teardownMin,
+            status,
+            note,
+          });
+
+          const assignmentCode = `GV-2612-${String(assignSeq).padStart(3, '0')}`;
+          assignSeq += 1;
+
+          newAssignments.push({
+            id: `gv_${Date.now()}_${assignSeq}`,
+            assignmentCode,
+            batchId,
+            batchCode,
+            assignmentType: entry.assignmentType,
+            sourceAssemblyPartId:
+              entry.assignmentType === 'assembly' ? entry.rootNode.partId : undefined,
+            sourceAssemblyCode:
+              entry.assignmentType === 'assembly' ? entry.rootNode.partCode : undefined,
+            sourceAssemblyName:
+              entry.assignmentType === 'assembly' ? entry.rootNode.partName : undefined,
+            partId: node.partId,
+            partCode: node.partCode,
+            partName: node.partName,
+            processStageId: resolvedStageId,
+            processStageName: resolvedStageName,
+            materialCode: node.materialCode,
+            materialName: node.materialName,
+            dimensions: node.dimensions,
+            quantity: node.quantity,
+            quantityPerSet: node.quantityPerSet,
+            orderQuantity: node.orderQuantity,
+            machineId: targetMachineId,
+            assignedDate,
+            status,
+            linkedTaskIds: [taskId],
+          });
+        }
+      }
+
+      pushScheduleSnapshot(db.scheduleTasks);
+      setDb((prev) => ({
+        ...prev,
+        jobAssignments: [...newAssignments, ...prev.jobAssignments],
+        scheduleTasks: [...prev.scheduleTasks, ...newTasks],
+        parts: prev.parts.map((p) =>
+          assignedPartIds.has(p.id) ? { ...p, assignmentStatus: 'Đã giao việc' } : p
+        ),
+      }));
+
+      return {
+        createdAssignments: newAssignments.length,
+        createdTasks: newTasks.length,
+        firstTaskStart: newTasks[0]?.startTime || `${assignedDate}T07:30`,
+      };
+    },
+    [db.scheduleTasks, db.jobAssignments, db.machines, db.parts, db.operationGroups, db.molds]
+  );
+
+  const deleteJobAssignment = useCallback(
+    (assignmentId: string) => {
+      const target = db.jobAssignments.find((j) => j.id === assignmentId);
+      if (!target) return { ok: false, error: 'Không tìm thấy công việc giao.' };
+
+      const linkedTasks = db.scheduleTasks.filter((t) => target.linkedTaskIds.includes(t.id));
+      if (linkedTasks.some((t) => t.status === 'Đang thực hiện' || t.status === 'Đã hoàn thành')) {
+        return {
+          ok: false,
+          error: 'Không thể xóa công việc đã có kế hoạch đang thực hiện hoặc đã hoàn thành.',
+        };
+      }
+      if (linkedTasks.some((t) => t.isMerged)) {
+        return {
+          ok: false,
+          error: 'Kế hoạch đã được gộp trên Lịch phân bổ, không thể xóa trực tiếp tại đây.',
+        };
+      }
+
+      const linkedSet = new Set(target.linkedTaskIds);
+      pushScheduleSnapshot(db.scheduleTasks);
+      setDb((prev) => ({
+        ...prev,
+        jobAssignments: prev.jobAssignments.filter((j) => j.id !== assignmentId),
+        scheduleTasks: prev.scheduleTasks.filter((t) => !linkedSet.has(t.id)),
+      }));
+      return { ok: true };
+    },
+    [db.jobAssignments, db.scheduleTasks]
+  );
+
   const updateScheduleTask = useCallback(
     (
       taskId: string,
@@ -370,18 +719,25 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const mergeScheduleTasks = useCallback(
-    (taskIds: string[]) => {
+    (taskIds: string[], targetMachineId?: string) => {
       const selected = db.scheduleTasks.filter((t) => taskIds.includes(t.id));
       if (selected.length < 2) {
         return { ok: false, error: 'Cần chọn ít nhất 2 kế hoạch để gộp.' };
       }
-      const { mergedTask } = buildMergedTask(selected);
+      const { mergedTask } = buildMergedTask(selected, targetMachineId, db.scheduleTasks);
       const idSet = new Set(taskIds);
 
       pushScheduleSnapshot(db.scheduleTasks);
       setDb((prev) => ({
         ...prev,
         scheduleTasks: [...prev.scheduleTasks.filter((t) => !idSet.has(t.id)), mergedTask],
+        jobAssignments: prev.jobAssignments.map((ja) => {
+          const hasAny = ja.linkedTaskIds.some((tid) => idSet.has(tid));
+          if (!hasAny) return ja;
+          const nextLinked = ja.linkedTaskIds.filter((tid) => !idSet.has(tid));
+          nextLinked.push(mergedTask.id);
+          return { ...ja, linkedTaskIds: nextLinked };
+        }),
       }));
       return { ok: true };
     },
@@ -557,6 +913,8 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
         undoSchedule,
         updatePartOrderQuantity,
         assignJobsToMachine,
+        createJobAssignments,
+        deleteJobAssignment,
         updateScheduleTask,
         deleteScheduleTask,
         mergeScheduleTasks,

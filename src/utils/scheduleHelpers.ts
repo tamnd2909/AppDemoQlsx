@@ -2,6 +2,8 @@ import {
   ScheduleTask,
   Machine,
   Mold,
+  MoldOperationGroup,
+  ProductionPart,
   OptimizationConfig,
   OptimizationResult,
   OptimizationAdjustment,
@@ -180,7 +182,213 @@ export function findNextFreeSlot(
 }
 
 /**
- * Checks compatibility of a set of tasks for merging
+ * Retrieve schedule tasks on targetDate using a given Mold via:
+ * Mold -> MoldOperationGroup -> processStepIds -> ScheduleTask (plus explicit task.moldId).
+ */
+export function getTasksForMold(
+  moldId: string,
+  allTasks: ScheduleTask[],
+  operationGroups: MoldOperationGroup[],
+  targetDate: string
+): ScheduleTask[] {
+  if (!moldId) return [];
+  const matchingGroups = operationGroups.filter((og) => og.moldId === moldId);
+  const groupIds = new Set(matchingGroups.map((og) => og.id));
+  const stepIds = new Set(matchingGroups.flatMap((og) => og.processStepIds));
+
+  return allTasks
+    .filter((t) => {
+      if (sliceTaskForDay(t, targetDate) === null) return false;
+      if (t.moldId && t.moldId !== moldId) return false;
+      if (t.moldId === moldId) return true;
+      if (t.operationGroupId && groupIds.has(t.operationGroupId)) return true;
+      if (t.stepId && stepIds.has(t.stepId)) return true;
+      return false;
+    })
+    .sort((a, b) => toEpochMinutes(a.startTime) - toEpochMinutes(b.startTime));
+}
+
+/**
+ * Find compatible machines capable of executing ALL selected tasks with the given mold.
+ */
+export function getCompatibleMachinesForMoldTasks(
+  selected: ScheduleTask[],
+  mold: Mold | undefined,
+  parts: ProductionPart[],
+  machines: Machine[]
+): Machine[] {
+  if (!mold || selected.length === 0) return [];
+  return machines.filter((m) => {
+    if (m.status === 'Bảo trì') return false;
+    if (mold.tonnageRequired > 0 && m.tonnage > 0 && m.tonnage < mold.tonnageRequired) {
+      return false;
+    }
+    return selected.every((t) => {
+      if (t.processStageId === m.processStageId) return true;
+      const part = parts.find((p) => p.id === t.partId);
+      if (!part) return false;
+      return (
+        part.primaryProcessStageId === m.processStageId ||
+        part.processes.some((pg) => pg.processStageId === m.processStageId)
+      );
+    });
+  });
+}
+
+/**
+ * Checks mold-centric merge compatibility (allows different parts & different steps using the same mold).
+ */
+export function checkMoldMergeCompatibility(
+  selected: ScheduleTask[],
+  mold: Mold | undefined,
+  chosenMachineId: string,
+  allTasks: ScheduleTask[],
+  parts: ProductionPart[],
+  machines: Machine[]
+): {
+  compatible: boolean;
+  needsMachineSelection: boolean;
+  resolvedMachineId: string;
+  compatibleMachines: Machine[];
+  reason?: string;
+} {
+  if (!mold) {
+    return {
+      compatible: false,
+      needsMachineSelection: false,
+      resolvedMachineId: '',
+      compatibleMachines: [],
+      reason: 'Vui lòng chọn khuôn để thực hiện gộp kế hoạch.',
+    };
+  }
+  if (selected.length < 2) {
+    return {
+      compatible: false,
+      needsMachineSelection: false,
+      resolvedMachineId: '',
+      compatibleMachines: [],
+      reason: 'Vui lòng chọn ít nhất 2 kế hoạch để gộp.',
+    };
+  }
+
+  for (const t of selected) {
+    if (t.status !== 'Chưa thực hiện') {
+      return {
+        compatible: false,
+        needsMachineSelection: false,
+        resolvedMachineId: '',
+        compatibleMachines: [],
+        reason: `Kế hoạch ${t.planCode} đang ở trạng thái "${t.status}", chỉ được gộp các kế hoạch "Chưa thực hiện".`,
+      };
+    }
+    if (t.moldId && t.moldId !== mold.id) {
+      return {
+        compatible: false,
+        needsMachineSelection: false,
+        resolvedMachineId: '',
+        compatibleMachines: [],
+        reason: `Kế hoạch ${t.planCode} sử dụng khuôn ${t.moldCode}, không khớp khuôn ${mold.moldCode}.`,
+      };
+    }
+  }
+
+  const compatibleMachines = getCompatibleMachinesForMoldTasks(selected, mold, parts, machines);
+  if (compatibleMachines.length === 0) {
+    return {
+      compatible: false,
+      needsMachineSelection: false,
+      resolvedMachineId: '',
+      compatibleMachines: [],
+      reason: `Không có máy thực hiện nào tương thích về công đoạn và tải trọng khuôn ${mold.moldCode} (${mold.tonnageRequired}T) cho các kế hoạch đã chọn.`,
+    };
+  }
+
+  const uniqueMachineIds = Array.from(new Set(selected.map((t) => t.machineId).filter(Boolean)));
+  const needsMachineSelection = uniqueMachineIds.length > 1;
+  const resolvedMachineId = needsMachineSelection
+    ? chosenMachineId
+    : chosenMachineId || uniqueMachineIds[0] || '';
+
+  if (needsMachineSelection && !resolvedMachineId) {
+    return {
+      compatible: false,
+      needsMachineSelection: true,
+      resolvedMachineId: '',
+      compatibleMachines,
+      reason: 'Các kế hoạch đang nằm trên nhiều máy khác nhau. Vui lòng chọn một máy thực hiện chung phù hợp trước khi gộp.',
+    };
+  }
+
+  const targetMachine = machines.find((m) => m.id === resolvedMachineId);
+  if (!targetMachine || !compatibleMachines.some((cm) => cm.id === resolvedMachineId)) {
+    return {
+      compatible: false,
+      needsMachineSelection,
+      resolvedMachineId,
+      compatibleMachines,
+      reason: `Máy ${targetMachine?.machineCode || 'đã chọn'} không tương thích với toàn bộ kế hoạch hoặc tải trọng khuôn ${mold.moldCode}.`,
+    };
+  }
+
+  // Build candidate merged slot & validate step order / material readiness
+  const { mergedTask } = buildMergedTask(selected, resolvedMachineId, allTasks);
+  const mergedStartEpoch = toEpochMinutes(mergedTask.startTime);
+  const selectedIdSet = new Set(selected.map((s) => s.id));
+  const sortedSelected = [...selected].sort(
+    (a, b) => toEpochMinutes(a.startTime) - toEpochMinutes(b.startTime)
+  );
+
+  let cursorEpoch = mergedStartEpoch + mergedTask.setupMinutes;
+  for (const segTask of sortedSelected) {
+    const part = parts.find((p) => p.id === segTask.partId);
+    if (part && segTask.stepId) {
+      let currentStepNo: number | null = null;
+      for (const pg of part.processes) {
+        const found = pg.steps.find((st) => st.id === segTask.stepId);
+        if (found) {
+          currentStepNo = found.stepNo;
+          break;
+        }
+      }
+      if (currentStepNo !== null) {
+        const earlierSteps = new Set<string>();
+        part.processes.forEach((pg) => {
+          pg.steps.forEach((st) => {
+            if (st.stepNo < currentStepNo!) earlierSteps.add(st.id);
+          });
+        });
+
+        const blockingEarlier = allTasks.find(
+          (ot) =>
+            !selectedIdSet.has(ot.id) &&
+            ot.partId === segTask.partId &&
+            earlierSteps.has(ot.stepId) &&
+            getTaskEndEpoch(ot) > cursorEpoch
+        );
+        if (blockingEarlier) {
+          return {
+            compatible: false,
+            needsMachineSelection,
+            resolvedMachineId,
+            compatibleMachines,
+            reason: `Vi phạm thứ tự bước gia công / thời gian có phôi: ${segTask.partCode} (${segTask.stepName}) bắt đầu lúc ${formatTimeOnly(fromEpochMinutes(cursorEpoch))} trước khi bước trước (${blockingEarlier.planCode}) hoàn thành lúc ${formatTimeOnly(fromEpochMinutes(getTaskEndEpoch(blockingEarlier)))}.`,
+          };
+        }
+      }
+    }
+    cursorEpoch += segTask.machiningMinutes;
+  }
+
+  return {
+    compatible: true,
+    needsMachineSelection,
+    resolvedMachineId,
+    compatibleMachines,
+  };
+}
+
+/**
+ * Legacy helper kept for optimizer compatibility
  */
 export function checkMergeCompatibility(selected: ScheduleTask[]): {
   compatible: boolean;
@@ -197,29 +405,21 @@ export function checkMergeCompatibility(selected: ScheduleTask[]): {
         reason: `Kế hoạch ${t.planCode} ở trạng thái "${t.status}", chỉ được gộp kế hoạch "Chưa thực hiện".`,
       };
     }
-    if (t.machineId !== first.machineId) {
-      return {
-        compatible: false,
-        reason: `Các kế hoạch phải thực hiện trên cùng một máy (${t.planCode} khác máy).`,
-      };
-    }
     if (!first.moldId || !t.moldId || t.moldId !== first.moldId) {
       return {
         compatible: false,
         reason: `Các kế hoạch phải sử dụng cùng một khuôn (${t.planCode} không cùng khuôn ${first.moldCode || 'đã chọn'}).`,
       };
     }
-    if (t.partId !== first.partId || t.stepId !== first.stepId) {
-      return {
-        compatible: false,
-        reason: `Kế hoạch ${t.planCode} (${t.partCode} - ${t.stepName}) không cùng chi tiết và bước gia công với ${first.planCode}.`,
-      };
-    }
   }
   return { compatible: true };
 }
 
-export function buildMergedTask(selected: ScheduleTask[]): {
+export function buildMergedTask(
+  selected: ScheduleTask[],
+  targetMachineId?: string,
+  allTasks?: ScheduleTask[]
+): {
   mergedTask: ScheduleTask;
   totalQty: number;
   beforeTotalMinutes: number;
@@ -234,6 +434,7 @@ export function buildMergedTask(selected: ScheduleTask[]): {
   const first = sorted[0];
   const last = sorted[sorted.length - 1];
 
+  const effectiveMachineId = targetMachineId || first.machineId;
   const totalQty = sorted.reduce((acc, t) => acc + t.quantity, 0);
   const totalMachining = sorted.reduce((acc, t) => acc + t.machiningMinutes, 0);
   const beforeTotalMinutes = sorted.reduce((acc, t) => acc + getTaskTotalMinutes(t), 0);
@@ -264,12 +465,41 @@ export function buildMergedTask(selected: ScheduleTask[]): {
         ]
   );
 
+  // Place on effectiveMachineId without overlapping any remaining (non-selected) task
+  const selectedIds = new Set(selected.map((s) => s.id));
+  const preferredStartEpoch = toEpochMinutes(first.startTime);
+  let mergedStartIso = first.startTime;
+  if (allTasks && allTasks.length > 0) {
+    const remainingTasks = allTasks.filter((t) => !selectedIds.has(t.id));
+    const slotEpoch = findNextFreeSlot(
+      effectiveMachineId,
+      preferredStartEpoch,
+      afterTotalMinutes,
+      remainingTasks
+    );
+    mergedStartIso = fromEpochMinutes(slotEpoch);
+  }
+
+  const uniquePartCodes = Array.from(new Set(sources.map((s) => s.partCode)));
+  const uniquePartNames = Array.from(new Set(sources.map((s) => s.partName)));
+  const uniqueStepNames = Array.from(new Set(sources.map((s) => s.stepName)));
+
   const mergedTask: ScheduleTask = {
     ...first,
     id: `merged_${Date.now()}`,
     planCode: `GP-${first.planCode}`,
+    machineId: effectiveMachineId,
+    partCode: uniquePartCodes.join(' + '),
+    partName:
+      uniquePartNames.length === 1
+        ? uniquePartNames[0]
+        : `Gộp ${uniquePartCodes.length} chi tiết cùng khuôn ${first.moldCode}`,
+    stepName:
+      uniqueStepNames.length === 1
+        ? uniqueStepNames[0]
+        : `${uniqueStepNames.length} bước gia công cùng khuôn ${first.moldCode}`,
     quantity: totalQty,
-    startTime: first.startTime,
+    startTime: mergedStartIso,
     setupMinutes: setupMin,
     machiningMinutes: totalMachining,
     teardownMinutes: teardownMin,

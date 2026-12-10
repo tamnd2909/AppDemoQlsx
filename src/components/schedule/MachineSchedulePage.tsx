@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { ChevronLeft, ChevronRight, Layers, Sparkles, Undo2 } from 'lucide-react';
 import { useQtsx } from '../../context/QtsxContext';
-import { OptimizationConfig, OptimizationResult, ScheduleTask } from '../../types/qtsx';
+import { ScheduleTask } from '../../types/qtsx';
 import {
   TODAY_STR,
   addDays,
@@ -15,7 +15,6 @@ import { MachineGanttChart } from './MachineGanttChart';
 import { ScheduleTaskDetailModal } from './ScheduleTaskDetailModal';
 import { MergePlanModal } from './MergePlanModal';
 import { OptimizationModal } from './OptimizationModal';
-import { OptimizationResultModal } from './OptimizationResultModal';
 
 export const MachineSchedulePage: React.FC = () => {
   const {
@@ -25,6 +24,7 @@ export const MachineSchedulePage: React.FC = () => {
     canUndoSchedule,
     undoSchedule,
     applyOptimizationTasks,
+    showToast,
   } = useQtsx();
 
   const [searchText, setSearchText] = useState('');
@@ -33,8 +33,7 @@ export const MachineSchedulePage: React.FC = () => {
 
   const [selectedTask, setSelectedTask] = useState<ScheduleTask | null>(null);
   const [mergeOpen, setMergeOpen] = useState(false);
-  const [optimizeConfigOpen, setOptimizeConfigOpen] = useState(false);
-  const [optResult, setOptResult] = useState<OptimizationResult | null>(null);
+  const [optimizeConfirmOpen, setOptimizeConfirmOpen] = useState(false);
 
   // Filter machines (ALL matching machines shown, including empty lanes)
   const filteredMachines = useMemo(() => {
@@ -65,24 +64,43 @@ export const MachineSchedulePage: React.FC = () => {
     ).length;
   }, [filteredTasks, filteredMachines, selectedScheduleDate]);
 
+  const pendingDayTaskCount = useMemo(
+    () =>
+      db.scheduleTasks.filter(
+        (t) =>
+          t.status === 'Chưa thực hiện' && sliceTaskForDay(t, selectedScheduleDate) !== null
+      ).length,
+    [db.scheduleTasks, selectedScheduleDate]
+  );
+
   const metrics = useMemo(
     () => computeDayMetrics(filteredTasks, selectedScheduleDate, filteredMachines),
     [filteredTasks, selectedScheduleDate, filteredMachines]
   );
 
-  const handleRunOptimize = (config: OptimizationConfig) => {
-    const res = runScheduleOptimization(db.scheduleTasks, db.machines, db.molds, config);
-    setOptimizeConfigOpen(false);
-    setOptResult(res);
-  };
-
-  const handleApplyOptimize = (res: OptimizationResult) => {
+  const handleConfirmOptimize = () => {
+    const res = runScheduleOptimization(db.scheduleTasks, db.machines, db.molds, {
+      targetDate: selectedScheduleDate,
+      machineScope: 'all',
+      goal: 'reduce_mold_changes',
+      keepInProgressAndDone: true,
+      respectStepOrder: true,
+      suggestMergeCompatible: true,
+      allowCompatibleMachineSwitch: true,
+    });
+    setOptimizeConfirmOpen(false);
+    if (res.adjustedCount === 0 && res.savedMinutes === 0) {
+      showToast(
+        'info',
+        'Lịch gia công đã đạt trạng thái tối ưu',
+        `Không có thay đổi bổ sung nào cho ngày ${formatDateVi(selectedScheduleDate)}.`
+      );
+      return;
+    }
     applyOptimizationTasks(
       res.afterTasks,
       `Đã điều chỉnh ${res.adjustedCount} kế hoạch, tiết kiệm ${res.savedMinutes} phút thay khuôn/chờ máy.`
     );
-    setSelectedScheduleDate(res.config.targetDate);
-    setOptResult(null);
   };
 
   return (
@@ -224,7 +242,7 @@ export const MachineSchedulePage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setOptimizeConfigOpen(true)}
+            onClick={() => setOptimizeConfirmOpen(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[13px] font-semibold text-white bg-[#3265B4] rounded hover:bg-[#275193] transition-colors whitespace-nowrap"
           >
             <Sparkles className="w-4 h-4" />
@@ -282,16 +300,11 @@ export const MachineSchedulePage: React.FC = () => {
       />
 
       <OptimizationModal
-        open={optimizeConfigOpen}
-        initialDate={selectedScheduleDate}
-        onClose={() => setOptimizeConfigOpen(false)}
-        onRunOptimize={handleRunOptimize}
-      />
-
-      <OptimizationResultModal
-        result={optResult}
-        onClose={() => setOptResult(null)}
-        onApply={handleApplyOptimize}
+        open={optimizeConfirmOpen}
+        targetDate={selectedScheduleDate}
+        pendingCount={pendingDayTaskCount}
+        onClose={() => setOptimizeConfirmOpen(false)}
+        onConfirm={handleConfirmOptimize}
       />
     </div>
   );

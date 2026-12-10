@@ -1,10 +1,11 @@
 export type MenuKey =
+  | 'giao-viec'
+  | 'lich-phan-bo'
   | 'may'
   | 'khuon'
   | 'chi-tiet'
   | 'cong-doan'
-  | 'nhom-gia-cong'
-  | 'lich-phan-bo';
+  | 'nhom-gia-cong';
 
 export interface ProcessStage {
   id: string;
@@ -219,6 +220,54 @@ export interface OptimizationResult {
   adjustments: OptimizationAdjustment[];
 }
 
+export interface JobAssignmentNode {
+  id: string;
+  partId: string;
+  partCode: string;
+  partName: string;
+  processStageId: string;
+  processStageName: string;
+  materialCode: string;
+  materialName: string;
+  dimensions: string;
+  level: number;
+  bomFactor: number;
+  /** Số lượng chi tiết gốc */
+  quantity: number;
+  /** Số lượng/bộ (trực tiếp hoặc quy đổi theo BOM từ gốc) */
+  quantityPerSet: number;
+  /** Số lượng/đơn hàng = quantity * quantityPerSet */
+  orderQuantity: number;
+  isAssembly: boolean;
+  children: JobAssignmentNode[];
+}
+
+export interface JobAssignmentRecord {
+  id: string;
+  assignmentCode: string;
+  batchId?: string;
+  batchCode?: string;
+  assignmentType: 'assembly' | 'single';
+  sourceAssemblyPartId?: string;
+  sourceAssemblyCode?: string;
+  sourceAssemblyName?: string;
+  partId: string;
+  partCode: string;
+  partName: string;
+  processStageId: string;
+  processStageName: string;
+  materialCode: string;
+  materialName: string;
+  dimensions: string;
+  quantity: number;
+  quantityPerSet: number;
+  orderQuantity: number;
+  machineId: string;
+  assignedDate: string; // YYYY-MM-DD
+  status: TaskExecutionStatus;
+  linkedTaskIds: string[];
+}
+
 export interface QtsxSimulationDb {
   processStages: ProcessStage[];
   materials: MaterialItem[];
@@ -227,6 +276,7 @@ export interface QtsxSimulationDb {
   parts: ProductionPart[];
   operationGroups: MoldOperationGroup[];
   scheduleTasks: ScheduleTask[];
+  jobAssignments: JobAssignmentRecord[];
 }
 
 export interface FlattenedTreeRow {

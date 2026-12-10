@@ -5,6 +5,7 @@ import {
   Component,
   GitBranch,
   Layers,
+  ClipboardList,
   CalendarRange,
   PanelLeftClose,
   PanelLeftOpen,
@@ -26,6 +27,7 @@ const SIDEBAR_GROUPS: SidebarGroup[] = [
     id: 'operations',
     title: 'Điều hành sản xuất',
     items: [
+      { key: 'giao-viec', label: 'Giao việc', icon: <ClipboardList className="w-4 h-4 shrink-0" /> },
       { key: 'lich-phan-bo', label: 'Lịch phân bổ', icon: <CalendarRange className="w-4 h-4 shrink-0" /> },
     ],
   },
@@ -84,18 +86,18 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
-          {/* Quick Switcher between Quản lý chi tiết & Lịch phân bổ */}
+          {/* Quick Switcher between Giao việc & Lịch phân bổ */}
           <div className="hidden md:flex items-center gap-1 bg-slate-100 p-0.5 rounded border border-slate-200">
             <button
               type="button"
-              onClick={() => setActiveMenu('chi-tiet')}
+              onClick={() => setActiveMenu('giao-viec')}
               className={`px-3 py-1 text-[12.5px] font-semibold rounded transition-colors whitespace-nowrap ${
-                activeMenu === 'chi-tiet'
+                activeMenu === 'giao-viec'
                   ? 'bg-[#3265B4] text-white'
                   : 'text-slate-700 hover:text-slate-900'
               }`}
             >
-              Quản lý chi tiết
+              Giao việc
             </button>
             <button
               type="button"
