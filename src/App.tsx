@@ -11,6 +11,7 @@ import { MasterMoldPage } from './components/master/MasterMoldPage';
 import { MasterPartPage } from './components/master/MasterPartPage';
 import { MasterStagePage } from './components/master/MasterStagePage';
 import { OperationGroupPage } from './components/master/OperationGroupPage';
+import { MasterWarehousePage } from './components/master/MasterWarehousePage';
 import { JobAssignmentPage } from './components/job-assignment/JobAssignmentPage';
 import { MachineSchedulePage } from './components/schedule/MachineSchedulePage';
 
@@ -32,6 +33,8 @@ const ActiveWorkspace: React.FC = () => {
       return <MasterStagePage />;
     case 'nhom-gia-cong':
       return <OperationGroupPage />;
+    case 'kho':
+      return <MasterWarehousePage />;
     default:
       return <JobAssignmentPage />;
   }

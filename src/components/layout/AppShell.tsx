@@ -11,6 +11,7 @@ import {
   PanelLeftOpen,
   RotateCcw,
   ChevronDown,
+  Warehouse,
 } from 'lucide-react';
 import { useQtsx } from '../../context/QtsxContext';
 import { MenuKey } from '../../types/qtsx';
@@ -40,6 +41,7 @@ const SIDEBAR_GROUPS: SidebarGroup[] = [
       { key: 'chi-tiet', label: 'Quản lý chi tiết', icon: <Component className="w-4 h-4 shrink-0" /> },
       { key: 'cong-doan', label: 'Quản lý công đoạn', icon: <GitBranch className="w-4 h-4 shrink-0" /> },
       { key: 'nhom-gia-cong', label: 'Quản lý nhóm gia công', icon: <Layers className="w-4 h-4 shrink-0" /> },
+      { key: 'kho', label: 'Quản lý kho', icon: <Warehouse className="w-4 h-4 shrink-0" /> },
     ],
   },
 ];

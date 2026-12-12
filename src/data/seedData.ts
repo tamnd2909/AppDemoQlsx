@@ -7,6 +7,9 @@ import {
   Mold,
   ProductionOrder,
   JobAssignmentRecord,
+  Storage,
+  StorageLocation,
+  Floor,
 } from '../types/qtsx';
 import { TODAY_STR } from '../utils/scheduleHelpers';
 
@@ -2212,6 +2215,77 @@ export function createInitialSimulationDb(): QtsxSimulationDb {
     }),
   ];
 
+  const storages: Storage[] = [
+    {
+      id: 'sto-1',
+      code: 'KHO-KHUON',
+      name: 'Kho Khuôn Đột Dập & Chấn CNC',
+      description: 'Lưu trữ bộ khuôn đột dập, khuôn liên hoàn và dao cối chấn CNC khu xưởng A-B',
+    },
+    {
+      id: 'sto-2',
+      code: 'KHO-HAN',
+      name: 'Kho Đồ Gá & Thiết Bị Hàn',
+      description: 'Khu vực tập kết đồ gá hàn khung và phụ kiện gá lắp tổ hợp',
+    },
+    {
+      id: 'sto-3',
+      code: 'KHO-VL',
+      name: 'Kho Vật Liệu Kim Loại Tấm',
+      description: 'Thép tấm SS400, SPCC, SGCC, Inox SUS304 và thép hợp kim Q345B',
+    },
+    {
+      id: 'sto-4',
+      code: 'KHO-BTP',
+      name: 'Kho Bán Thành Phẩm & Thành Phẩm',
+      description: 'Lưu trữ chi tiết sau cắt Laser, chấn đột và cụm lắp ráp chờ xuất xưởng',
+    },
+  ];
+
+  const storageLocations: StorageLocation[] = [
+    { id: 'loc-1', storageId: 'sto-1', code: 'KE-A1', name: 'Kệ A1 – Khuôn dập nhẹ (≤ 110T)', description: 'Khu vực khuôn 1 lòng và 2 lòng cỡ nhỏ' },
+    { id: 'loc-2', storageId: 'sto-1', code: 'KE-A2', name: 'Kệ A2 – Khuôn liên hoàn & bản lề', description: 'Khuôn dập bản lề, thanh DIN Rail' },
+    { id: 'loc-3', storageId: 'sto-1', code: 'KE-A3', name: 'Kệ A3 – Khuôn đột nhiều lòng', description: 'Khuôn 4–6 lòng đột khe tản nhiệt' },
+    { id: 'loc-4', storageId: 'sto-1', code: 'KE-B1', name: 'Kệ B1 – Dao cối chấn góc CNC', description: 'Bộ khuôn chấn góc 90 độ và chấn mép U' },
+    { id: 'loc-5', storageId: 'sto-1', code: 'KE-B2', name: 'Kệ B2 – Khuôn hạng nặng (160T–250T)', description: 'Khuôn dập gân chân đế và liên hoàn 160T' },
+    { id: 'loc-6', storageId: 'sto-1', code: 'KE-C1', name: 'Kệ C1 – Khuôn cửa tủ cỡ lớn (400T)', description: 'Khuôn dập nổi gờ cửa IP54' },
+    { id: 'loc-7', storageId: 'sto-2', code: 'KE-C2', name: 'Kệ C2 – Đồ gá hàn khung giá đỡ', description: 'Đồ gá K15 và gá hàn Robot MIG' },
+    { id: 'loc-8', storageId: 'sto-2', code: 'KE-C3', name: 'Kệ C3 – Đồ gá kiểm tra sau hàn', description: 'Dưỡng kiểm tra kích thước khung rulo' },
+    { id: 'loc-9', storageId: 'sto-3', code: 'KE-VL01', name: 'Kệ VL-01 – Thép tấm SPCC & SGCC', description: 'Tôn tấm độ dày 1.2mm – 2.5mm' },
+    { id: 'loc-10', storageId: 'sto-3', code: 'KE-VL02', name: 'Kệ VL-02 – Thép tấm SS400 & Q345B', description: 'Thép chịu lực độ dày 3.0mm – 6.0mm' },
+    { id: 'loc-11', storageId: 'sto-3', code: 'KE-VL03', name: 'Kệ VL-03 – Inox SUS304 & Nhôm A5052', description: 'Vật liệu tấm chống ăn mòn' },
+    { id: 'loc-12', storageId: 'sto-4', code: 'KE-TP01', name: 'Kệ TP-01 – Chi tiết gia công cụm rulo', description: 'Pát trái/phải, vòng đệm, trục chốt' },
+    { id: 'loc-13', storageId: 'sto-4', code: 'KE-TP02', name: 'Kệ TP-02 – Cụm vỏ tủ điện & máng cáp', description: 'Bán thành phẩm hoàn thiện sơn tĩnh điện' },
+  ];
+
+  const floors: Floor[] = [
+    { id: 'fl-1', storageLocationId: 'loc-1', code: 'A1-T1', name: 'Tầng 1 (K01 – K02)' },
+    { id: 'fl-2', storageLocationId: 'loc-1', code: 'A1-T2', name: 'Tầng 2 (K03 – K12)' },
+    { id: 'fl-3', storageLocationId: 'loc-1', code: 'A1-T3', name: 'Tầng 3 (Khuôn dự phòng)' },
+    { id: 'fl-4', storageLocationId: 'loc-2', code: 'A2-T1', name: 'Tầng 1 (K04 – K05)' },
+    { id: 'fl-5', storageLocationId: 'loc-2', code: 'A2-T2', name: 'Tầng 2 (K13 – K16)' },
+    { id: 'fl-6', storageLocationId: 'loc-3', code: 'A3-T1', name: 'Tầng 1 (K10 – Đột khe Louver)' },
+    { id: 'fl-7', storageLocationId: 'loc-3', code: 'A3-T2', name: 'Tầng 2 (Linh kiện thay thế khuôn)' },
+    { id: 'fl-8', storageLocationId: 'loc-4', code: 'B1-T1', name: 'Tầng 1 (K06 – K07)' },
+    { id: 'fl-9', storageLocationId: 'loc-4', code: 'B1-T2', name: 'Tầng 2 (K14 – Vuốt bản lề)' },
+    { id: 'fl-10', storageLocationId: 'loc-5', code: 'B2-T1', name: 'Tầng 1 (K08 – Chịu tải 250T)' },
+    { id: 'fl-11', storageLocationId: 'loc-5', code: 'B2-T2', name: 'Tầng 2 (K09 – Liên hoàn 4 lòng)' },
+    { id: 'fl-12', storageLocationId: 'loc-6', code: 'C1-T1', name: 'Tầng 1 (K11 – Tải trọng lớn)' },
+    { id: 'fl-13', storageLocationId: 'loc-7', code: 'C2-T1', name: 'Tầng 1 (Đồ gá K15)' },
+    { id: 'fl-14', storageLocationId: 'loc-7', code: 'C2-T2', name: 'Tầng 2 (Kẹp định vị hàn MIG)' },
+    { id: 'fl-15', storageLocationId: 'loc-8', code: 'C3-T1', name: 'Tầng 1 (Dưỡng kiểm chuẩn)' },
+    { id: 'fl-16', storageLocationId: 'loc-9', code: 'VL01-T1', name: 'Tầng 1 – SPCC 1.5mm' },
+    { id: 'fl-17', storageLocationId: 'loc-9', code: 'VL01-T2', name: 'Tầng 2 – SGCC 2.0mm' },
+    { id: 'fl-18', storageLocationId: 'loc-10', code: 'VL02-T1', name: 'Tầng 1 – SS400 3.0–4.0mm' },
+    { id: 'fl-19', storageLocationId: 'loc-10', code: 'VL02-T2', name: 'Tầng 2 – Q345B 5.0–6.0mm' },
+    { id: 'fl-20', storageLocationId: 'loc-11', code: 'VL03-T1', name: 'Tầng 1 – Inox SUS304' },
+    { id: 'fl-21', storageLocationId: 'loc-11', code: 'VL03-T2', name: 'Tầng 2 – Nhôm A5052' },
+    { id: 'fl-22', storageLocationId: 'loc-12', code: 'TP01-T1', name: 'Tầng 1 – Pát rulo trái/phải' },
+    { id: 'fl-23', storageLocationId: 'loc-12', code: 'TP01-T2', name: 'Tầng 2 – Vòng đệm & chốt bản lề' },
+    { id: 'fl-24', storageLocationId: 'loc-13', code: 'TP02-T1', name: 'Tầng 1 – Cánh cửa & vách tủ' },
+    { id: 'fl-25', storageLocationId: 'loc-13', code: 'TP02-T2', name: 'Tầng 2 – Cụm giá đỡ hoàn thiện' },
+  ];
+
   return {
     processStages,
     materials,
@@ -2222,5 +2296,8 @@ export function createInitialSimulationDb(): QtsxSimulationDb {
     operationGroups,
     scheduleTasks,
     jobAssignments,
+    storages,
+    storageLocations,
+    floors,
   };
 }

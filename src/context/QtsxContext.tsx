@@ -11,6 +11,9 @@ import {
   FlattenedTreeRow,
   JobAssignmentNode,
   JobAssignmentRecord,
+  Storage,
+  StorageLocation,
+  Floor,
 } from '../types/qtsx';
 import { createInitialSimulationDb } from '../data/seedData';
 import {
@@ -103,6 +106,15 @@ interface QtsxContextValue {
 
   saveOperationGroup: (item: MoldOperationGroup, isNew: boolean) => { ok: boolean; error?: string };
   deleteOperationGroup: (id: string) => { ok: boolean; error?: string };
+
+  saveStorage: (item: Storage, isNew: boolean) => { ok: boolean; error?: string };
+  deleteStorage: (id: string) => { ok: boolean; error?: string };
+
+  saveStorageLocation: (item: StorageLocation, isNew: boolean) => { ok: boolean; error?: string };
+  deleteStorageLocation: (id: string) => { ok: boolean; error?: string };
+
+  saveFloor: (item: Floor, isNew: boolean) => { ok: boolean; error?: string };
+  deleteFloor: (id: string) => { ok: boolean; error?: string };
 }
 
 const QtsxContext = createContext<QtsxContextValue | null>(null);
@@ -251,6 +263,15 @@ function loadInitialDb(): QtsxSimulationDb {
               productionOrderCode: seedOrder?.code || fallbackOrder?.orderCode,
             };
           });
+        }
+        if (!Array.isArray(parsed.storages)) {
+          parsed.storages = createInitialSimulationDb().storages;
+        }
+        if (!Array.isArray(parsed.storageLocations)) {
+          parsed.storageLocations = createInitialSimulationDb().storageLocations;
+        }
+        if (!Array.isArray(parsed.floors)) {
+          parsed.floors = createInitialSimulationDb().floors;
         }
         return parsed;
       }
@@ -983,6 +1004,126 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { ok: true };
   }, []);
 
+  const saveStorage = useCallback(
+    (item: Storage, isNew: boolean) => {
+      if (
+        db.storages.some(
+          (s) => s.code.toLowerCase() === item.code.trim().toLowerCase() && s.id !== item.id
+        )
+      ) {
+        return { ok: false, error: `Mã kho "${item.code.trim()}" đã tồn tại.` };
+      }
+      const normalized: Storage = {
+        ...item,
+        code: item.code.trim(),
+        name: item.name.trim(),
+        description: item.description?.trim() || '',
+      };
+      setDb((prev) => ({
+        ...prev,
+        storages: isNew
+          ? [normalized, ...prev.storages]
+          : prev.storages.map((s) => (s.id === normalized.id ? normalized : s)),
+      }));
+      return { ok: true };
+    },
+    [db.storages]
+  );
+
+  const deleteStorage = useCallback(
+    (id: string) => {
+      if (db.storageLocations.some((l) => l.storageId === id)) {
+        return { ok: false, error: 'Không thể xóa kho đang có kệ lưu trữ.' };
+      }
+      setDb((prev) => ({
+        ...prev,
+        storages: prev.storages.filter((s) => s.id !== id),
+      }));
+      return { ok: true };
+    },
+    [db.storageLocations]
+  );
+
+  const saveStorageLocation = useCallback(
+    (item: StorageLocation, isNew: boolean) => {
+      if (
+        db.storageLocations.some(
+          (l) =>
+            l.storageId === item.storageId &&
+            l.code.toLowerCase() === item.code.trim().toLowerCase() &&
+            l.id !== item.id
+        )
+      ) {
+        return { ok: false, error: `Mã kệ "${item.code.trim()}" đã tồn tại trong kho này.` };
+      }
+      const normalized: StorageLocation = {
+        ...item,
+        code: item.code.trim(),
+        name: item.name.trim(),
+        description: item.description?.trim() || '',
+      };
+      setDb((prev) => ({
+        ...prev,
+        storageLocations: isNew
+          ? [normalized, ...prev.storageLocations]
+          : prev.storageLocations.map((l) => (l.id === normalized.id ? normalized : l)),
+      }));
+      return { ok: true };
+    },
+    [db.storageLocations]
+  );
+
+  const deleteStorageLocation = useCallback(
+    (id: string) => {
+      if (db.floors.some((f) => f.storageLocationId === id)) {
+        return { ok: false, error: 'Không thể xóa kệ đang có tầng lưu trữ.' };
+      }
+      setDb((prev) => ({
+        ...prev,
+        storageLocations: prev.storageLocations.filter((l) => l.id !== id),
+      }));
+      return { ok: true };
+    },
+    [db.floors]
+  );
+
+  const saveFloor = useCallback(
+    (item: Floor, isNew: boolean) => {
+      if (
+        db.floors.some(
+          (f) =>
+            f.storageLocationId === item.storageLocationId &&
+            f.code.toLowerCase() === item.code.trim().toLowerCase() &&
+            f.id !== item.id
+        )
+      ) {
+        return { ok: false, error: `Mã tầng "${item.code.trim()}" đã tồn tại trong kệ này.` };
+      }
+      const normalized: Floor = {
+        ...item,
+        code: item.code.trim(),
+        name: item.name.trim(),
+        description: item.description?.trim() || '',
+      };
+      setDb((prev) => ({
+        ...prev,
+        floors: isNew
+          ? [normalized, ...prev.floors]
+          : prev.floors.map((f) => (f.id === normalized.id ? normalized : f)),
+      }));
+      return { ok: true };
+    },
+    [db.floors]
+  );
+
+  const deleteFloor = useCallback((id: string) => {
+    setDb((prev) => ({
+      ...prev,
+      floors: prev.floors.filter((f) => f.id !== id),
+    }));
+    return { ok: true };
+  }, []);
+
   return (
     <QtsxContext.Provider
       value={{
@@ -1018,6 +1159,12 @@ export const QtsxProvider: React.FC<{ children: React.ReactNode }> = ({ children
         deleteProcessStage,
         saveOperationGroup,
         deleteOperationGroup,
+        saveStorage,
+        deleteStorage,
+        saveStorageLocation,
+        deleteStorageLocation,
+        saveFloor,
+        deleteFloor,
       }}
     >
       {children}

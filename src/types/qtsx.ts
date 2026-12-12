@@ -5,7 +5,8 @@ export type MenuKey =
   | 'khuon'
   | 'chi-tiet'
   | 'cong-doan'
-  | 'nhom-gia-cong';
+  | 'nhom-gia-cong'
+  | 'kho';
 
 export interface ProcessStage {
   id: string;
@@ -283,6 +284,29 @@ export interface JobAssignmentRecord {
   linkedTaskIds: string[];
 }
 
+export interface Storage {
+  id: string;
+  code: string;
+  name: string;
+  description?: string;
+}
+
+export interface StorageLocation {
+  id: string;
+  storageId: string;
+  code: string;
+  name: string;
+  description?: string;
+}
+
+export interface Floor {
+  id: string;
+  storageLocationId: string;
+  code: string;
+  name: string;
+  description?: string;
+}
+
 export interface QtsxSimulationDb {
   processStages: ProcessStage[];
   materials: MaterialItem[];
@@ -293,6 +317,9 @@ export interface QtsxSimulationDb {
   operationGroups: MoldOperationGroup[];
   scheduleTasks: ScheduleTask[];
   jobAssignments: JobAssignmentRecord[];
+  storages: Storage[];
+  storageLocations: StorageLocation[];
+  floors: Floor[];
 }
 
 export interface FlattenedTreeRow {
